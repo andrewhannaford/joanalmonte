@@ -42,9 +42,8 @@ def build():
     o = []
     y0 = TOP
     o.append(f'<svg class="strip" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-             'aria-label="A strip of 35 millimetre film with five countdown leader frames labelled 2013, 2014, 2015, 2016 and 2017. '
-             'The numeral counts 5, 4, 3, 2, 1 and the clock sweep fills a fifth more of the circle each year, ending in a full circle. '
-             'Blank frames follow.">')
+             'aria-label="A strip of 35 millimeter film with five countdown leader frames labeled 2013 to 2017. '
+             'The numeral counts down from 5 to 1 as the clock sweep fills the circle, followed by blank frames.">')
     # film base
     o.append(f'<rect class="base" x="0" y="{f(y0)}" width="{W}" height="{f(SH)}"/>')
     o.append(f'<path class="edge" d="M0 {f(y0 + .5)}H{W}M0 {f(y0 + SH - .5)}H{W}"/>')

@@ -38,18 +38,24 @@
     var selected = document.querySelector('.clip.is-selected') || clips[0];
     var plotW = 0, labelW = 0;
 
+    function textW(n) {
+      var r = document.createRange();
+      r.selectNodeContents(n);
+      return r.getBoundingClientRect().width;
+    }
     function laneHeight() { return window.matchMedia('(max-width: 759px)').matches ? 46 : 40; }
 
     function layout() {
       var z = ZOOMS[zoomKey];
       var avail = scroller.clientWidth;
-      var total = Math.max(avail, z.minWidth);
+      var rs = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
+      var total = Math.max(avail, z.minWidth * Math.max(1, rs));
       inner.style.width = total + 'px';
       labelW = inner.querySelector('.tl-label').getBoundingClientRect().width;
       plotW = total - labelW;
       var span = z.end - z.start;
       var px = function (t) { return (t - z.start) / span * plotW; };
-      var lh = laneHeight(), gap = 4, padY = 6;
+      var gap = 4, padY = 6;
 
       // ruler and grid
       ruler.textContent = '';
@@ -79,12 +85,14 @@
         ticks.forEach(function (tk) {
           var g = document.createElement('div');
           g.className = 'gridline';
+          g.setAttribute('aria-hidden', 'true');
           g.style.left = px(tk.t) + 'px';
           plot.insertBefore(g, plot.firstChild);
         });
       });
 
       // clips
+      var maxH = 0, lh = laneHeight();
       tracks.forEach(function (tr) {
         var items = [];
         Array.prototype.forEach.call(tr.querySelectorAll('.clip'), function (c) {
@@ -95,14 +103,23 @@
           var x1 = Math.max(0, px(c._s));
           var x2 = Math.min(plotW, px(c._e));
           c.style.width = 'auto';
-          var natural = Math.ceil(c.offsetWidth) + 2;
+          c.style.height = 'auto';
+          maxH = Math.max(maxH, Math.ceil(c.offsetHeight));
+          // natural width from the text itself (independent of the box it currently sits in)
+          var natural = Math.ceil(Math.max(textW(c.firstChild), textW(c.lastChild))) + (px(c._s) < 0 ? 14 : 10) + 10 + (c.offsetWidth - c.clientWidth) + 2;
           var w = Math.max(x2 - x1 - 2, natural);
           if (x1 + w > plotW) w = Math.max(plotW - x1, natural);
           c.classList.toggle('is-cut-l', px(c._s) < 0);
-          c._x = x1; c._w = w;
+          c._x = x1; c._w = w; c._nat = natural;
           items.push(c);
         });
         items.sort(function (a, b) { return a._x - b._x; });
+        tr._items = items;
+      });
+      // lane height follows the tallest clip, so larger text or text spacing never clips a label
+      lh = Math.max(lh, maxH);
+      tracks.forEach(function (tr) {
+        var items = tr._items;
         var lanes = [];
         items.forEach(function (c) {
           var lane = 0;
@@ -135,7 +152,8 @@
     function fitCap() {
       var cap = el('cap'), probe = cap.cloneNode(true);
       Array.prototype.forEach.call(probe.querySelectorAll('[id]'), function (n) { n.removeAttribute('id'); });
-      ['id', 'aria-live', 'aria-atomic'].forEach(function (a) { probe.removeAttribute(a); });
+      Array.prototype.forEach.call(probe.querySelectorAll('[aria-live]'), function (n) { n.removeAttribute('aria-live'); n.removeAttribute('aria-atomic'); });
+      probe.removeAttribute('id');
       probe.setAttribute('aria-hidden', 'true');
       probe.style.cssText = 'position:absolute;left:0;right:0;top:0;visibility:hidden;pointer-events:none;min-height:0';
       cap.parentNode.appendChild(probe);
@@ -151,7 +169,24 @@
       monitor.style.setProperty('--cap-min', max + 'px');
       // fixed total height: 16:10 image area plus the tallest caption, so card clips fill the same box
       monitor.style.height = '';
-      monitor.style.height = Math.round(((monitor.clientWidth * 10) / 16 + max + 2) * 100) / 100 + 'px';
+      // a card clip needs its text to fit too (larger text sizes): the frame is the taller of 16:10 and the tallest card
+      var frame = monitor.querySelector('.frame'), cp = card.cloneNode(true), cardH = 0;
+      Array.prototype.forEach.call(cp.querySelectorAll('[id]'), function (n) { n.removeAttribute('id'); });
+      cp.hidden = false;
+      cp.setAttribute('aria-hidden', 'true');
+      cp.style.cssText = 'position:absolute;left:0;right:0;top:0;bottom:auto;height:auto;visibility:hidden;pointer-events:none';
+      frame.appendChild(cp);
+      clips.forEach(function (c) {
+        if (c.dataset.img) return;
+        cp.querySelector('.card-title').textContent = c.dataset.title;
+        cp.querySelector('.card-sub').textContent = c.dataset.sub || '';
+        cp.querySelector('.card-dates').textContent = c.dataset.dates;
+        cp.querySelector('.card-line').textContent = c.dataset.line;
+        cardH = Math.max(cardH, Math.ceil(cp.getBoundingClientRect().height));
+      });
+      frame.removeChild(cp);
+      var frameH = Math.max((monitor.clientWidth * 10) / 16, cardH);
+      monitor.style.height = Math.round((frameH + max + 2) * 100) / 100 + 'px';
       monitor.classList.toggle('is-card', wasCard);
     }
 
@@ -173,6 +208,7 @@
       var d = c.dataset;
       captionFor(el('cap'), c);
       el('cap-link').setAttribute('href', d.href);
+      el('cap-link-vh').textContent = ' about ' + d.title;
       if (d.img) {
         img.setAttribute('srcset', 'assets/img/' + d.img + '-800.webp 800w, assets/img/' + d.img + '-1600.webp 1600w');
         img.setAttribute('src', 'assets/img/' + d.img + '-800.webp');
@@ -202,9 +238,9 @@
     function select(c, opts) {
       opts = opts || {};
       if (c.style.display === 'none') return;
-      clips.forEach(function (x) { x.classList.remove('is-selected'); x.removeAttribute('aria-current'); });
+      clips.forEach(function (x) { x.classList.remove('is-selected'); x.setAttribute('aria-pressed', 'false'); });
       c.classList.add('is-selected');
-      c.setAttribute('aria-current', 'true');
+      c.setAttribute('aria-pressed', 'true');
       selected = c;
       updateMonitor(c);
       markItem(c);
@@ -250,7 +286,7 @@
       var sl = scroller.scrollLeft;
       clips.forEach(function (c) {
         if (c.style.display === 'none') return;
-        var hidden = Math.max(0, Math.min(sl - c._x, c._w - 130));
+        var hidden = Math.max(0, Math.min(sl - c._x, c._w - c._nat));
         c.style.paddingLeft = (hidden + (c.classList.contains('is-cut-l') ? 14 : 10)) + 'px';
       });
     }
@@ -266,6 +302,13 @@
         lastW = scroller.clientWidth; layout();
       });
     });
+
+    // reserve the width of the Details link so the dates never run under it, at any text size
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        monitor.style.setProperty('--dw', el('cap-link').getBoundingClientRect().width + 'px');
+      }).observe(el('cap-link'));
+    }
 
     var def = (document.documentElement.dataset.defaultZoom) || 'full';
     zoomKey = def;
@@ -319,7 +362,43 @@
     apply();
   }
 
-  function boot() { init(); initArt(); }
+  // The sticky bar can wrap on narrow screens; scroll-padding follows its real height so focus is never hidden under it.
+  function initBar() {
+    var bar = document.querySelector('.topbar');
+    if (!bar) return;
+    function set() { document.documentElement.style.setProperty('--bar', Math.ceil(bar.getBoundingClientRect().height) + 'px'); }
+    set();
+    if (window.ResizeObserver) new ResizeObserver(set).observe(bar);
+    else window.addEventListener('resize', set);
+  }
+
+  // Mark the section in view in the nav (aria-current plus an underline). A thin band at 40% of the viewport
+  // decides; the footer in view means the last section.
+  function initNav() {
+    if (!('IntersectionObserver' in window)) return;
+    var links = Array.prototype.slice.call(document.querySelectorAll('.topbar nav a[href^="#"]'));
+    var secs = links.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+    var foot = document.querySelector('.foot');
+    var inBand = {}, footIn = false;
+    function show() {
+      var cur = -1;
+      secs.forEach(function (sec, i) { if (sec && inBand[sec.id] && cur < 0) cur = i; });
+      if (footIn) cur = links.length - 1;
+      links.forEach(function (a, i) {
+        if (i === cur) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      });
+    }
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { inBand[e.target.id] = e.isIntersecting; });
+      show();
+    }, { rootMargin: '-40% 0px -59% 0px' });
+    secs.forEach(function (sec) { if (sec) io.observe(sec); });
+    if (foot) {
+      new IntersectionObserver(function (es) { footIn = es[es.length - 1].isIntersecting; show(); }).observe(foot);
+    }
+  }
+
+  function boot() { initBar(); init(); initArt(); initNav(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
