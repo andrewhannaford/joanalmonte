@@ -180,7 +180,7 @@ def extra_checks(b):
     check(lv['t'] == 'Synapse Jan 2026 An alumni networking app for coding bootcamp students and graduates.' and not lv['link'] and not lv['linkIn'] and lv['n'] == 1, f'live region {lv}')
     tl = pg.evaluate('''()=>{const s=document.querySelector('.timeline'),d=document.getElementById(s.getAttribute('aria-describedby'));return {desc:d&&d.textContent.trim(),vh:d&&d.classList.contains('vh'),
       groups:[...document.querySelectorAll('.track')].map(t=>[t.getAttribute('role'),document.getElementById(t.getAttribute('aria-labelledby')).textContent.trim()]),
-      hidden:[document.querySelector('.tl-ruler').getAttribute('aria-hidden'),document.getElementById('playhead').getAttribute('aria-hidden'),[...document.querySelectorAll('.gridline')].every(g=>g.getAttribute('aria-hidden')==='true')&&document.querySelectorAll('.gridline').length>0],
+      hidden:[document.getElementById('tl-ruler').getAttribute('aria-hidden'),document.getElementById('playhead').getAttribute('aria-hidden'),[...document.querySelectorAll('.gridline')].every(g=>g.getAttribute('aria-hidden')==='true')&&document.querySelectorAll('.gridline').length>0],
       pressed:[...document.querySelectorAll('.clip')].map(c=>c.getAttribute('aria-pressed')),cur:document.querySelectorAll('.clip[aria-current]').length}}''')
     check(tl['desc'] == 'Choose an item to preview it above. Left and right arrow keys move between items.' and tl['vh'], f'timeline description {tl["desc"]}')
     check(tl['groups'] == [['group', 'Projects'], ['group', 'Experience'], ['group', 'Education']], f'track groups {tl["groups"]}')
@@ -401,6 +401,159 @@ def phone_checks(b):
     ctx.close()
 
 
+# ---- the playable film ----
+CANVAS_HASH = """()=>{const c=document.getElementById('film'),t=document.createElement('canvas');t.width=48;t.height=30;const x=t.getContext('2d');x.drawImage(c,0,0,48,30);
+  const d=x.getImageData(0,0,48,30).data;let h=0,s=0,s2=0;for(let i=0;i<d.length;i+=4){const v=d[i]+d[i+1]+d[i+2];s+=v;s2+=v*v;h=(h*31+(v>>3))>>>0}
+  const n=d.length/4,m=s/n;return {h,sd:Math.sqrt(Math.max(0,s2/n-m*m))}}"""
+TOUCH_JS = """()=>{const s=document.getElementById('scrubber'),b=s.getBoundingClientRect(),o=[];const ev=(t,f)=>s.dispatchEvent(new PointerEvent(t,{pointerType:'touch',pointerId:7,button:0,bubbles:true,clientX:b.left+b.width*f,clientY:b.top+10}));
+  ev('pointerdown',.35);o.push(__tl.get().t);ev('pointermove',.55);o.push(__tl.get().t);ev('pointermove',.4);o.push(__tl.get().t);ev('pointerup',.4);return o}"""
+HEAD_VIS = """()=>{const h=document.getElementById('playhead').getBoundingClientRect(),s=document.getElementById('tl-scroll').getBoundingClientRect();return [h.left>=s.left&&h.left<=s.right,document.getElementById('tl-scroll').scrollLeft]}"""
+AXE_RUN = '(tags)=>axe.run(document,{runOnly:{type:"tag",values:tags}}).then(r=>r.violations.map(v=>v.id+": "+v.help+" -> "+v.nodes.slice(0,3).map(n=>n.target.join(" ")).join(" | ")))'
+FILM_END = 19.2
+
+
+def film_checks(b):
+    errs, bad = [], []
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    pg = ctx.new_page()
+    pg.on('console', lambda m: errs.append(m.text) if m.type in ('error', 'warning') else None)
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.on('response', lambda r: bad.append(f'{r.status} {r.url}') if r.status >= 400 else None)
+    pg.goto(BASE); pg.wait_for_timeout(900)
+    g = lambda: pg.evaluate('__tl.get()')
+    check(g()['mode'] == 'still' and not g()['playing'], 'film: autoplays')
+    check(pg.evaluate("document.querySelector('.clip.is-selected').dataset.id") == 'rankero', 'film: still state is not Rankero')
+    check(pg.evaluate("[...document.querySelectorAll('video')].every(v=>v.paused&&v.preload==='none')"), 'film: video not preload=none/paused at load')
+    check(pg.evaluate("document.querySelectorAll('video source').length") == 6, 'film: video sources')
+    check(pg.is_visible('#mon-play') and pg.inner_text('#mon-play').strip() == 'Play my timeline', 'film: monitor play button label')
+    check(pg.evaluate("document.getElementById('tp-play').textContent.trim()") == 'Play' and pg.evaluate("!!document.querySelector('#tp-play svg')"), 'film: transport button icon+label')
+    check('J K L works too.' in pg.inner_text('.transport'), 'film: JKL hint')
+    check(pg.evaluate("(()=>{const e=document.getElementById('scrubber');return [e.getAttribute('role'),e.getAttribute('aria-label'),e.tabIndex,getComputedStyle(e).touchAction]})()") == ['slider', 'Timeline position', 0, 'pan-y'], 'film: scrubber semantics')
+    check(re.fullmatch(r'\w+ \d{4}: Rankero.*', pg.get_attribute('#scrubber', 'aria-valuetext') or '') is not None, f'film: valuetext {pg.get_attribute("#scrubber", "aria-valuetext")}')
+    r = pg.evaluate("({tl:document.querySelector('.tl-scroll').getBoundingClientRect().bottom,tp:document.querySelector('.transport').getBoundingClientRect().bottom})")
+    check(r['tl'] <= 900, f'film: hero does not fit 1440x900 {r}')
+    for nm in ('rankero', 'finishit', 'synapse'):
+        for ext in ('webm', 'mp4'):
+            n = os.path.getsize(os.path.join(SITE, f'assets/video/{nm}.{ext}')); check(n < 900 * 1024, f'film: {nm}.{ext} {n} bytes')
+        check(os.path.exists(os.path.join(SITE, f'assets/video/{nm}-poster.webp')), f'film: poster {nm}')
+    js = sum(os.path.getsize(os.path.join(SITE, 'assets', f)) for f in ('main.js', 'film.js')); print('JS BYTES', js)
+    # play advances and pauses
+    pg.click('#mon-play'); pg.wait_for_timeout(900)
+    a = g(); check(a['playing'] and a['mode'] == 'film' and 0.5 < a['t'] < 2, f'film: play did not advance {a}')
+    check(pg.inner_text('#tp-label') == 'Pause' and pg.evaluate("document.activeElement.id") == 'tp-play', 'film: label/focus after play')
+    pg.wait_for_timeout(400); b2 = g(); check(b2['t'] > a['t'] + 0.2, 'film: time not advancing')
+    check(pg.evaluate("document.querySelectorAll('.clip[aria-pressed=true]').length") == 0, 'film: selection ring remains during film')
+    x1 = pg.evaluate("document.getElementById('playhead').getBoundingClientRect().left"); pg.wait_for_timeout(600)
+    check(pg.evaluate("document.getElementById('playhead').getBoundingClientRect().left") > x1, 'film: playhead not moving')
+    check(pg.evaluate("document.querySelector('.clip[data-id=csulb]').classList.contains('is-active')"), 'film: csulb not lit')
+    check(pg.evaluate("document.getElementById('film').getAttribute('aria-label')") == 'Program monitor, playing the timeline', 'film: canvas label while playing')
+    pg.keyboard.press('Space'); pg.wait_for_timeout(200)
+    c1 = g(); pg.wait_for_timeout(400); c2 = g()
+    check(not c1['playing'] and c2['t'] == c1['t'], 'film: pause did not stop')
+    check('paused at' in pg.get_attribute('#film', 'aria-label'), 'film: canvas label when paused')
+    mt = pg.inner_text('#tl-date'); check(re.fullmatch(r'[A-Z][a-z]{2} \d{4}', mt) is not None, f'film: date readout {mt}')
+    # frames at fixed times: not blank, all distinct
+    hs, sds = {}, []
+    times = [0.3, 1.3, 2.4, 3.6, 4.5, 5.3, 6.5, 8.5, 9.6, 10.6, 12.6, 14.8, 16.6, 17.3, 18.7, 19.2]
+    for t in times:
+        pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(450); pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(120)
+        r = pg.evaluate(CANVAS_HASH); hs[t] = r['h']; sds.append((t, round(r['sd'])))
+    check(all(sd > 8 for t, sd in sds if t != 5.3), f'film: blank frames {sds}')
+    check(len(set(hs.values())) == len(times), f'film: duplicate frames {hs}')
+    if AXE:
+        pg.evaluate('__tl.seek(15.0)'); pg.wait_for_timeout(400)
+        pg.evaluate(open(AXE).read()); res = pg.evaluate(AXE_RUN, AXE_TAGS)
+        check(not res, f'axe paused mid-film: {res}'); print(f'AXE paused mid-film: {len(res)} violations')
+    # scrub by mouse, forwards and backwards
+    pg.evaluate('__tl.seek(0)')
+    bb = pg.locator('#scrubber').bounding_box()
+    pg.mouse.move(bb['x'] + bb['width'] * 0.3, bb['y'] + 12); pg.mouse.down()
+    t1 = g()['t']; pg.mouse.move(bb['x'] + bb['width'] * 0.6, bb['y'] + 12, steps=5); t2 = g()['t']; pg.mouse.move(bb['x'] + bb['width'] * 0.2, bb['y'] + 12, steps=5); t3 = g()['t']; pg.mouse.up()
+    check(0 < t1 < t2 and t3 < t2 and not g()['playing'], f'film: mouse scrub forwards/backwards {t1} {t2} {t3}')
+    check(abs(pg.evaluate("document.getElementById('playhead').getBoundingClientRect().left") - (bb['x'] + bb['width'] * 0.2)) < 60, 'film: playhead not under the pointer')
+    r = pg.evaluate(TOUCH_JS)
+    check(r[0] > 0 and r[1] > r[0] and r[2] < r[1], f'film: touch scrub {r}')
+    # slider keyboard
+    pg.evaluate('__tl.seek(0)'); pg.focus('#scrubber')
+    vt = lambda: pg.get_attribute('#scrubber', 'aria-valuetext')
+    check(vt().startswith('January 2013: CSU Long Beach'), f'film: valuetext at start {vt()}')
+    pg.keyboard.press('ArrowRight'); v1 = vt(); pg.keyboard.press('ArrowRight'); v2 = vt()
+    check(v1.startswith('February 2013') and v2.startswith('March 2013'), f'film: arrow = month {v1} {v2}')
+    pg.keyboard.press('ArrowLeft'); check(vt().startswith('February 2013'), 'film: ArrowLeft')
+    pg.keyboard.press('PageUp'); check(vt().startswith('February 2014'), f'film: PageUp {vt()}')
+    pg.keyboard.press('PageDown'); check(vt().startswith('February 2013'), 'film: PageDown')
+    pg.keyboard.press('End'); check(g()['ended'] and int(pg.get_attribute('#scrubber', 'aria-valuenow')) == int(pg.get_attribute('#scrubber', 'aria-valuemax')), 'film: End')
+    pg.keyboard.press('Home'); check(g()['t'] == 0 and vt().startswith('January 2013'), 'film: Home')
+    pg.keyboard.press('ArrowDown'); check(g()['t'] == 0, 'film: cannot go before the start')
+    # J K L only inside the editor
+    pg.evaluate('__tl.seek(0)'); pg.focus('.actions .btn'); pg.keyboard.press('l'); pg.wait_for_timeout(250)
+    check(not g()['playing'], 'film: L worked outside the editor')
+    pg.focus('#tp-play'); pg.keyboard.press('l'); pg.wait_for_timeout(250); check(g()['playing'] and g()['speed'] == 1, 'film: L plays')
+    pg.keyboard.press('l'); check(g()['speed'] == 2, 'film: L doubles'); pg.keyboard.press('l'); pg.keyboard.press('l'); check(g()['speed'] == 4, f'film: speed capped at 4 {g()["speed"]}')
+    pg.keyboard.press('k'); check(not g()['playing'], 'film: K pauses')
+    pg.evaluate('__tl.seek(5)'); pg.keyboard.press('j'); pg.wait_for_timeout(300); r = g(); check(r['playing'] and r['dir'] == -1 and r['t'] < 5, f'film: J reverses {r}')
+    pg.keyboard.press('k')
+    pg.focus('#scrubber'); pg.keyboard.press('l'); pg.wait_for_timeout(100); check(g()['playing'], 'film: L from scrubber'); pg.keyboard.press('k')
+    pg.focus('.zoom button'); pg.keyboard.press('l'); pg.wait_for_timeout(100); check(g()['playing'], 'film: L within timeline bar'); pg.keyboard.press('k')
+    # selecting a clip jumps there and plays its footage, muted and looping
+    pg.click('.clip[data-id=synapse]'); pg.wait_for_timeout(1000)
+    r = pg.evaluate("(v=>({mode:__tl.get().mode,p:v.paused,m:v.muted,loop:v.loop,pi:v.hasAttribute('playsinline'),vis:getComputedStyle(v).opacity,ct:v.currentTime}))(document.getElementById('vid-synapse'))")
+    check(r['mode'] == 'still' and not r['p'] and r['m'] and r['loop'] and r['pi'] and r['vis'] == '1' and r['ct'] > 0.2, f'film: footage on select {r}')
+    pg.click('#vid-toggle'); pg.wait_for_timeout(200); check(pg.evaluate("document.getElementById('vid-synapse').paused") and 'Play footage' in pg.inner_text('#vid-toggle'), 'film: footage pause toggle')
+    pg.click('.clip[data-id=ups]'); pg.wait_for_timeout(200); check(pg.evaluate("[...document.querySelectorAll('video')].every(v=>v.paused)") and not pg.is_visible('#vid-toggle'), 'film: footage stops on other clip')
+    # ending and Replay
+    pg.evaluate(f'__tl.seek({FILM_END - 0.6})'); pg.focus('#tp-play'); pg.keyboard.press('Space'); pg.wait_for_timeout(1400)
+    r = g(); check(r['ended'] and not r['playing'] and pg.inner_text('#tp-label') == 'Replay' and pg.is_visible('#mon-replay'), f'film: ending {r}')
+    check('end of the timeline' in pg.get_attribute('#film', 'aria-label'), 'film: end label')
+    pg.click('#mon-replay'); pg.wait_for_timeout(500); r = g(); check(r['playing'] and 0 < r['t'] < 1.5 and not r['ended'], f'film: replay {r}')
+    # pause when the monitor leaves the screen
+    pg.evaluate("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})"); pg.wait_for_timeout(500)
+    check(not g()['playing'], 'film: still playing with the monitor off screen')
+    pg.evaluate("window.scrollTo({top:0,behavior:'instant'})"); pg.wait_for_timeout(300)
+    # frame cost while playing the whole way
+    pg.evaluate('__tl.seek(0)'); pg.evaluate('__tl.play()'); pg.wait_for_timeout(300)
+    f0 = g()['fr']; pg.wait_for_timeout(6000); f1 = g()['fr']; n = f1['n'] - f0['n']
+    print(f'FRAME COST: {(f1["sum"] - f0["sum"]) / max(1, n):.2f} ms avg over {n} frames, max {f1["max"]:.1f} ms')
+    check(n > 150, f'film: only {n} frames in 6s'); pg.evaluate('__tl.pause()')
+    pg.evaluate('__tl.seek(1)'); pg.evaluate('__tl.play()')
+    pg.evaluate("Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))"); pg.wait_for_timeout(200)
+    check(not g()['playing'], 'film: plays in a hidden tab')
+    check(not errs, f'film: console/CSP errors {errs}'); check(not bad, f'film: failed requests {bad}')
+    ctx.close()
+    # reduced motion: steps through the clips as stills, no footage autoplay, pause available
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+    g = lambda: pg.evaluate('__tl.get()')
+    act = "(()=>{const a=document.querySelector('.clip.is-active');return a&&a.dataset.id})()"
+    pg.click('#mon-play'); pg.wait_for_timeout(300); a = g(); ids = [pg.evaluate(act)]
+    pg.wait_for_timeout(2300); ids.append(pg.evaluate(act)); b2 = g()
+    check(a['playing'] and b2['t'] > a['t'] + 1 and ids == ['csulb', 'lbcc'], f'film: reduced-motion steps {a} {b2} {ids}')
+    check(pg.evaluate("[...document.querySelectorAll('video')].every(v=>v.paused)"), 'film: reduced motion plays footage')
+    check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'film: reduced motion playhead transition')
+    pg.click('#tp-play'); t0 = g()['t']; check(not g()['playing'], 'film: reduced motion has no pause'); pg.wait_for_timeout(2300); check(g()['t'] == t0, 'film: reduced motion kept stepping when paused')
+    pg.click('.clip[data-id=rankero]'); pg.wait_for_timeout(500)
+    check(pg.evaluate("document.getElementById('vid-rankero').paused") and 'Play footage' in pg.inner_text('#vid-toggle'), 'film: reduced motion footage autoplays')
+    ctx.close()
+    # phones: fit, touch targets, follow-scroll, heading case
+    ctx = b.new_context(viewport={'width': 390, 'height': 664}, has_touch=True, is_mobile=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(900)
+    g = lambda: pg.evaluate('__tl.get()')
+    pg.evaluate("window.scrollTo({top:document.querySelector('#monitor').getBoundingClientRect().top+scrollY-document.querySelector('.topbar').getBoundingClientRect().height-4,behavior:'instant'})"); pg.wait_for_timeout(300)
+    r = pg.evaluate("({tl:document.querySelector('.tl-scroll').getBoundingClientRect().bottom,play:document.getElementById('mon-play').getBoundingClientRect().toJSON(),tp:document.getElementById('tp-play').getBoundingClientRect().height,sc:document.getElementById('scrubber').getBoundingClientRect().height,ta:getComputedStyle(document.getElementById('scrubber')).touchAction,keys:getComputedStyle(document.querySelector('.tp-keys')).display,zoom:document.querySelector('.zoom').getBoundingClientRect().right,vw:innerWidth})")
+    check(r['tl'] <= 664, f'film: phone nav+monitor+timeline do not fit 390x664 {r}')
+    check(r['tp'] >= 44 and r['sc'] >= 44 and r['ta'] == 'pan-y' and r['keys'] == 'none' and r['play']['height'] >= 44, f'film: phone targets {r}')
+    check(r['zoom'] <= r['vw'], 'film: phone bar overflows')
+    pg.click('#mon-play'); pg.wait_for_timeout(1200); check(g()['zoom'] == 'full' and g()['playing'], 'film: phone play switches to full zoom')
+    pg.evaluate('__tl.seek(12)'); pg.evaluate('__tl.play()'); pg.wait_for_timeout(2500); r2 = pg.evaluate(HEAD_VIS)
+    check(r2[0] and r2[1] > 0, f'film: phone timeline does not follow the playhead {r2}')
+    pg.evaluate('__tl.pause()')
+    dt = pg.evaluate("(()=>{const c=getComputedStyle(document.querySelector('.cr dt'));return [c.textTransform,c.letterSpacing]})()")
+    check(dt[0] == 'none' and dt[1] in ('0px', 'normal'), f'phone: skills headings {dt}')
+    ctx.close()
+    if AXE:
+        ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+        pg.evaluate(open(AXE).read()); res = pg.evaluate(AXE_RUN, AXE_TAGS)
+        check(not res, f'axe idle with film UI: {res}'); print(f'AXE idle (film UI): {len(res)} violations'); ctx.close()
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -424,6 +577,8 @@ def main():
         b = p.chromium.launch(executable_path=CHROME)
         if os.environ.get('QA_ONLY') == 'phone':
             phone_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
+        if os.environ.get('QA_ONLY') == 'film':
+            film_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
         for (w, h) in VIEWPORTS:
             tag = f'{w}x{h}'
             ctx = b.new_context(viewport={'width': w, 'height': h})
@@ -592,6 +747,7 @@ def main():
         phone_checks(b)
         extra_checks(b)
         art_checks(b)
+        film_checks(b)
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')
