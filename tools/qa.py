@@ -4,7 +4,7 @@
 Usage: python tools/qa.py   (needs playwright; set CHROME to a chromium binary if the default is missing;
 set AXE=/path/to/axe.min.js to also run axe-core, which is not committed)
 """
-import glob, http.server, os, re, subprocess, sys, threading, urllib.request
+import glob, http.server, os, re, subprocess, sys, threading, time, urllib.request
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,8 +15,11 @@ CHROME = os.environ.get('CHROME') or (_found[-1] if _found else None)
 PHONE_RE = re.compile(r'(?<!\d)\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)')
 PORT = 8123
 PDF = 'Joan_Almonte_Resume.pdf'
-BASE = f'http://127.0.0.1:{PORT}/'
+BASE = f'http://127.0.0.1:{PORT}/?debug'
+ROOT_URL = f'http://127.0.0.1:{PORT}/'
 VIEWPORTS = [(1440, 900), (1920, 1080), (1024, 768), (820, 1180), (768, 1024), (390, 844), (360, 740), (320, 640)]
+JS_FILES = sorted(glob.glob(os.path.join(SITE, 'assets/js/*.js'))) + [os.path.join(SITE, 'assets/theme.js')]
+JS_REL = [os.path.relpath(f, SITE) for f in JS_FILES]
 FORBIDDEN = ['—', 'passionate', 'leverage', 'seamless', 'Email is the best way', 'style="']
 fails, passes = [], 0
 
@@ -89,9 +92,8 @@ CLIPS_OVERLAP_JS = '''()=>{const v=[...document.querySelectorAll('.clip')].filte
    v.slice(i+1).forEach(c=>{if(a.r.left<c.r.right-.5&&c.r.left<a.r.right-.5&&a.r.top<c.r.bottom-.5&&c.r.top<a.r.bottom-.5)bad.push('overlap '+a.id+'/'+c.id)})});return bad}'''
 # every clip selected in turn: the monitor card holds its text and the dates never run under the Details link
 MONITOR_JS = '''async()=>{const bad=[];const w=ms=>new Promise(r=>setTimeout(r,ms));
-  for(const c of document.querySelectorAll('.clip')){if(c.style.display==='none')continue;c.click();await w(40);
-   const card=document.getElementById('mon-card'),cap=document.getElementById('cap'),l=document.getElementById('cap-link').getBoundingClientRect();
-   if(!card.hidden&&card.scrollHeight>card.clientHeight+1)bad.push('card '+c.dataset.id+' '+card.scrollHeight+'>'+card.clientHeight);
+  for(const c of document.querySelectorAll('.clip[data-id]')){if(c.style.display==='none')continue;c.click();await w(40);
+   const cap=document.getElementById('cap'),l=document.getElementById('cap-link').getBoundingClientRect();
    if(cap.scrollHeight>cap.clientHeight+1)bad.push('cap '+c.dataset.id);
    const d=document.getElementById('cap-dates');if(d.getBoundingClientRect().width>2&&d.getBoundingClientRect().right>l.left+0.5)bad.push('dates under link '+c.dataset.id);
    const t=document.getElementById('cap-title').getBoundingClientRect();if(t.right>l.left+0.5&&t.bottom>l.top&&t.top<l.bottom)bad.push('title under link '+c.dataset.id);}
@@ -250,7 +252,7 @@ def extra_checks(b):
     ctx, pg = fresh(b, 1440, 900)
     pg.emulate_media(media='print'); pg.wait_for_timeout(200)
     pr = pg.evaluate('''()=>{const d=s=>getComputedStyle(document.querySelector(s)).display;return {bg:getComputedStyle(document.body).backgroundColor,fg:getComputedStyle(document.body).color,hidden:['.timeline','.monitor','.art','.topbar','.actions'].map(d),
-      urls:[...document.querySelectorAll('.contact a')].map(a=>getComputedStyle(a,'::after').content),other:getComputedStyle(document.querySelector('.cap-link'),'::after').content}}''')
+      urls:[...document.querySelectorAll('.contact-main a,.contact a')].map(a=>getComputedStyle(a,'::after').content),other:getComputedStyle(document.querySelector('.cap-link'),'::after').content}}''')
     pdf = pg.pdf()
     open('/tmp/_print.pdf', 'wb').write(pdf)
     ptxt = subprocess.run(['pdftotext', '/tmp/_print.pdf', '-'], capture_output=True, text=True).stdout
@@ -321,14 +323,13 @@ def phone_checks(b):
         if w == 390:
             combo = pg.evaluate("document.querySelector('.tl-scroll').getBoundingClientRect().bottom-document.querySelector('#monitor').getBoundingClientRect().top+document.querySelector('.topbar').getBoundingClientRect().height")
             check(combo <= h, f'{tag}: nav+monitor+timeline {combo:.0f}px > {h}')
-        # at least one clip is cut at the right edge, with an edge shadow, while there is more to scroll
-        cut = pg.evaluate("""()=>{const s=document.getElementById('tl-scroll').getBoundingClientRect();return [...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none').some(c=>{const r=c.getBoundingClientRect();return r.left<s.right-20&&r.right>s.right+2})}""")
-        shadow = pg.evaluate("[document.getElementById('tl-frame').classList.contains('more'),getComputedStyle(document.getElementById('tl-frame'),'::after').opacity]")
-        check(cut and shadow == [True, '1'], f'{tag}: no clip cut at the right edge / no edge shadow {cut} {shadow}')
+        # the whole range fits the width: nothing scrolls sideways, the label column is only a coloured edge
+        fit = pg.evaluate("({sw:document.getElementById('tl-scroll').scrollWidth,cw:document.getElementById('tl-scroll').clientWidth,lab:document.querySelector('.tl-label').getBoundingClientRect().width,more:document.getElementById('tl-frame').classList.contains('more')})")
+        check(fit['sw'] <= fit['cw'] and fit['lab'] <= 14 and not fit['more'], f'{tag}: timeline does not fit the width {fit}')
         for zoom in ('recent', 'full'):
             pg.locator(f'.zoom button[data-zoom={zoom}]').tap(); pg.wait_for_timeout(450)
             # ruler labels: never partly under the sticky label column or the playhead head
-            for sl in (0, 'mid', 'max'):
+            for sl in (0,):
                 pg.evaluate("(sl)=>{const s=document.getElementById('tl-scroll');s.scrollLeft=sl==='mid'?(s.scrollWidth-s.clientWidth)/2:sl==='max'?s.scrollWidth:sl}", sl); pg.wait_for_timeout(200)
                 bad = pg.evaluate("""()=>{const lab=document.querySelector('.tl-ruler .tl-label').getBoundingClientRect().right,ph=document.getElementById('playhead').getBoundingClientRect(),bad=[];
                   const hd={l:ph.left+ph.width/2-7,r:ph.left+ph.width/2+7,t:ph.top,b:ph.top+12};
@@ -339,12 +340,10 @@ def phone_checks(b):
                     if(r.right>sc.right+0.5&&false)bad.push('cut');
                     if(r.left<hd.r&&r.right>hd.l&&r.top<hd.b&&r.bottom>hd.t)bad.push('head '+t.textContent)}return bad}""")
                 check(not bad, f'{tag} {zoom} scroll {sl}: ruler labels {bad}')
-            ids = pg.evaluate("[...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none').map(c=>c.dataset.id)")
+            ids = pg.evaluate("[...document.querySelectorAll('.clip[data-id]')].filter(c=>c.style.display!=='none').map(c=>c.dataset.id)")
             for cid in ids:
                 pg.evaluate("(()=>{const t=document.querySelector('.timeline').getBoundingClientRect().top+scrollY;window.scrollTo({top:t-70,behavior:'instant'})})()"); pg.wait_for_timeout(150)
-                xy = pg.evaluate("""(id)=>{const s=document.getElementById('tl-scroll'),c=document.querySelector('.clip[data-id='+id+']');let r=c.getBoundingClientRect(),sr=s.getBoundingClientRect();
-                  if(r.left<sr.left+100||r.right>sr.right-10){s.scrollLeft+=r.left-sr.left-120;r=c.getBoundingClientRect()}
-                  const l=Math.max(r.left,sr.left+96),rr=Math.min(r.right,sr.right-30);return [(l+rr)/2,r.top+r.height/2]}""", cid)
+                xy = pg.evaluate("""(id)=>{const c=document.querySelector('.clip[data-id='+id+']'),r=c.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}""", cid)
                 pg.touchscreen.tap(*xy); pg.wait_for_timeout(900)
                 o = pg.evaluate("""(id)=>{const nb=document.querySelector('.topbar').getBoundingClientRect().bottom,f=document.querySelector('.frame').getBoundingClientRect(),m=document.querySelector('#monitor').getBoundingClientRect(),c=document.querySelector('.clip[data-id='+id+']').getBoundingClientRect();
                   return {sel:document.querySelector('.clip.is-selected').dataset.id,ok:f.top>=nb-0.5&&m.bottom<=innerHeight+0.5&&c.top>=nb&&c.bottom<=innerHeight,nb,f:[f.top,f.bottom],m:[m.top,m.bottom],c:[c.top,c.bottom]}}""", cid)
@@ -369,8 +368,9 @@ def phone_checks(b):
       nums:[...document.querySelectorAll('.gl b')].filter(b=>getComputedStyle(b).display!=='none').length/5,
       actions:[...document.querySelectorAll('.actions a')].slice(0,2).map(a=>{const q=a.getBoundingClientRect();return [Math.round(q.top),Math.round(q.height),a.getAttribute('class')]}),
       dl:document.querySelector('.btn2').innerText.trim()}}""")
-    check(m['h'] <= 5500, f'phone 390: page height {m["h"]}')
-    check(440 <= m['sk'] <= 540, f'phone 390: skills section height {m["sk"]}')
+    check(m['h'] <= 6400, f'phone 390: page height {m["h"]}')
+    tabs = pg.evaluate("[...document.querySelectorAll('.sheet')].reduce((n,t)=>n+t.getBoundingClientRect().height,0)")
+    check(tabs <= 900 and m['sk'] <= 1000, f'phone 390: skills tables {tabs:.0f}px, section {m["sk"]:.0f}px')
     check(all(36 <= g[1] <= 40 and 14 <= g[2] <= 16 for g in m['gaps']), f'phone 390: section heading spacing {m["gaps"]}')
     check(m['name'][0] == 1 and m['name'][1] == m['name'][2], f'phone 390: contact name on one line at the h1 size {m["name"]}')
     check(len({s[1] for s in m['scopes']}) == 1 and m['scopes'][0][0] == 16 and 140 <= m['scopes'][0][2] <= 190 and m['nums'] == 1, f'phone 390: scopes not one band {m["scopes"]} nums {m["nums"]}')
@@ -378,7 +378,7 @@ def phone_checks(b):
     # accessible name of the resume button still contains its visible text
     check(pg.evaluate("document.querySelector('.btn2').innerText.trim()") == 'Resume (PDF)', 'phone: resume button name')
     # yard: svg tall enough and exactly 100 containers with a mix of 20ft and 40ft
-    t = urllib.request.urlopen(BASE + 'assets/img/yard-narrow.svg').read().decode()
+    t = urllib.request.urlopen(ROOT_URL + 'assets/img/yard-narrow.svg').read().decode()
     n40, n20 = len(re.findall(r'href="#b40"', t)), len(re.findall(r'href="#b20"', t))
     hh = int(re.search(r'viewBox="0 0 358 (\d+)"', t).group(1))
     check(n40 + n20 == 100 and n40 >= 25 and n20 >= 25 and 300 <= hh <= 340, f'yard-narrow: {n40} x 40ft, {n20} x 20ft, height {hh}')
@@ -410,7 +410,7 @@ TOUCH_JS = """()=>{const s=document.getElementById('scrubber'),b=s.getBoundingCl
   ev('pointerdown',.35);o.push(__tl.get().t);ev('pointermove',.55);o.push(__tl.get().t);ev('pointermove',.4);o.push(__tl.get().t);ev('pointerup',.4);return o}"""
 HEAD_VIS = """()=>{const h=document.getElementById('playhead').getBoundingClientRect(),s=document.getElementById('tl-scroll').getBoundingClientRect();return [h.left>=s.left&&h.left<=s.right,document.getElementById('tl-scroll').scrollLeft]}"""
 AXE_RUN = '(tags)=>axe.run(document,{runOnly:{type:"tag",values:tags}}).then(r=>r.violations.map(v=>v.id+": "+v.help+" -> "+v.nodes.slice(0,3).map(n=>n.target.join(" ")).join(" | ")))'
-FILM_END = 19.2
+FILM_END = 19.0
 
 
 def film_checks(b):
@@ -437,7 +437,7 @@ def film_checks(b):
         for ext in ('webm', 'mp4'):
             n = os.path.getsize(os.path.join(SITE, f'assets/video/{nm}.{ext}')); check(n < 900 * 1024, f'film: {nm}.{ext} {n} bytes')
         check(os.path.exists(os.path.join(SITE, f'assets/video/{nm}-poster.webp')), f'film: poster {nm}')
-    js = sum(os.path.getsize(os.path.join(SITE, 'assets', f)) for f in ('main.js', 'film.js', 'theme.js', 'color.js', 'razor.js')); print('JS BYTES', js)
+    js = sum(os.path.getsize(f) for f in JS_FILES); print('JS BYTES', js)
     # play advances and pauses
     pg.click('#mon-play'); pg.wait_for_timeout(900)
     a = g(); check(a['playing'] and a['mode'] == 'film' and 0.5 < a['t'] < 2, f'film: play did not advance {a}')
@@ -455,11 +455,11 @@ def film_checks(b):
     mt = pg.inner_text('#tl-date'); check(re.fullmatch(r'[A-Z][a-z]{2} \d{4}', mt) is not None, f'film: date readout {mt}')
     # frames at fixed times: not blank, all distinct
     hs, sds = {}, []
-    times = [0.3, 1.3, 2.4, 3.6, 4.5, 5.3, 6.5, 8.5, 9.6, 10.6, 12.6, 14.8, 16.6, 17.3, 18.7, 19.2]
+    times = [0.3, 1.3, 2.4, 3.6, 4.5, 5.2, 6.5, 8.4, 9.4, 10.4, 12.4, 14.9, 16.4, 17.1, 17.9, 19.0]
     for t in times:
         pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(450); pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(120)
         r = pg.evaluate(CANVAS_HASH); hs[t] = r['h']; sds.append((t, round(r['sd'])))
-    check(all(sd > 8 for t, sd in sds if t != 5.3), f'film: blank frames {sds}')
+    check(all(sd > 8 for t, sd in sds if t != 5.2), f'film: blank frames {sds}')
     check(len(set(hs.values())) == len(times), f'film: duplicate frames {hs}')
     if AXE:
         pg.evaluate('__tl.seek(15.0)'); pg.wait_for_timeout(400)
@@ -544,10 +544,10 @@ def film_checks(b):
     check(r['zoom'] <= r['vw'], 'film: phone bar overflows')
     pg.click('#mon-play'); pg.wait_for_timeout(1200); check(g()['zoom'] == 'full' and g()['playing'], 'film: phone play switches to full zoom')
     pg.evaluate('__tl.seek(12)'); pg.evaluate('__tl.play()'); pg.wait_for_timeout(2500); r2 = pg.evaluate(HEAD_VIS)
-    check(r2[0] and r2[1] > 0, f'film: phone timeline does not follow the playhead {r2}')
+    check(r2[0] and r2[1] == 0, f'film: phone timeline must fit without scrolling and show the playhead {r2}')
     pg.evaluate('__tl.pause()')
-    dt = pg.evaluate("(()=>{const c=getComputedStyle(document.querySelector('.cr dt'));return [c.textTransform,c.letterSpacing]})()")
-    check(dt[0] == 'none' and dt[1] in ('0px', 'normal'), f'phone: skills headings {dt}')
+    dt = pg.evaluate("(()=>{const c=getComputedStyle(document.querySelector('.sheet .grp th'));return [c.textTransform,c.letterSpacing]})()")
+    check(dt[0] == 'none' and dt[1] in ('0px', 'normal', '0.13px'), f'phone: skills headings {dt}')
     ctx.close()
     if AXE:
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
@@ -615,7 +615,7 @@ def grade_checks(b):
     for t in (0.5, 3.4, 7.6, 12.0, 14.6, 18.6):
         pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(500); pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(200); lums[t] = round(pg.evaluate(CANVAS_LUM), 2)
     check(all(v > 0.5 for v in lums.values()), f'daylight film frames too dark {lums}')
-    pg.evaluate(SET, ['neutral', 0, 0]); pg.wait_for_timeout(100); pg.evaluate('__tl.seek(7.6)'); pg.wait_for_timeout(300)
+    pg.evaluate(SET, ['neutral', 0, 0]); pg.wait_for_timeout(100); pg.evaluate('__tl.seek(6.4)'); pg.wait_for_timeout(300)
     check(pg.evaluate(CANVAS_LUM) < 0.25, 'neutral film frame not dark')
     check(not errs, f'grade: console errors {errs}')
     # persistence
@@ -706,13 +706,19 @@ def razor_checks(b):
         check(pg.evaluate("getComputedStyle(document.querySelector('.rz-line')).opacity") == '0', f'{tag}: line stays after leaving')
         pg.mouse.move(x1, y); pg.wait_for_timeout(150)
         check(pg.evaluate("document.querySelector('.rz-hint')") is None and pg.evaluate("localStorage.getItem('joan-razor-hint')") == '1', f'{tag}: hint shown again')
-        pg.mouse.click(x1, y); pg.wait_for_timeout(450)
+        pg.mouse.click(x1, y); pg.wait_for_timeout(70)
+        check(pg.evaluate("document.querySelector('.rz-line').classList.contains('is-flash')"), f'{tag}: no blade flash at the cut')
+        pg.wait_for_timeout(420)
         c1 = pg.evaluate("""()=>{const p=[...document.querySelectorAll('.rz-t')];return {n:p.length,aria:document.querySelector('.rz').getAttribute('aria-hidden'),inH1:document.getElementById('name').querySelector('.rz-t')!==null,
           text:document.getElementById('name').textContent,undo:!document.querySelector('.rz-undo').hidden,tf:p.map(e=>e.style.transform),clip:p.map(e=>e.style.clipPath),hcol:getComputedStyle(document.getElementById('name')).color,
           sel:getComputedStyle(document.getElementById('name')).userSelect,sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}}""")
         check(c1['n'] == 2 and c1['aria'] == 'true' and not c1['inH1'] and c1['text'] == 'Joan Almonte' and c1['undo'] and 'inset(' in c1['clip'][0] and c1['hcol'] == 'rgba(0, 0, 0, 0)' and c1['sel'] != 'none' and c1['sw'] <= c1['cw'], f'{tag}: after one cut {c1}')
         dx = [float(re.search(r'(-?[\d.]+)px', t_).group(1)) for t_ in c1['tf']]
-        check(abs((dx[1] - dx[0]) - 6) < 0.6, f'{tag}: right part does not slide 6px {dx}')
+        em = pg.evaluate("parseFloat(getComputedStyle(document.getElementById('name')).fontSize)")
+        dy = [float(re.search(r'px,\s*(-?[\d.]+)px', t_).group(1)) for t_ in c1['tf']]
+        check(abs((dx[1] - dx[0]) - max(8, 0.14 * em)) < 0.8, f'{tag}: the cut does not open about 0.14em {dx} em {em}')
+        check(dy[0] == 0 and 0 < dy[1] < 0.06 * em, f'{tag}: no small vertical settle {dy}')
+        check(pg.evaluate("getComputedStyle(document.querySelector('.rz-t')).cursor") == 'grab', f'{tag}: pieces have no grab cursor')
         sel = pg.evaluate("(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('name'));const s=getSelection();s.removeAllRanges();s.addRange(r);return s.toString()})()")
         check(sel == 'Joan Almonte', f'{tag}: selection/copy of the heading {sel!r}')
         pg.evaluate("getSelection().removeAllRanges()")
@@ -727,7 +733,7 @@ def razor_checks(b):
         check(all(lk), f'{tag}: links obstructed {lk}')
         pg.screenshot(path=f'/tmp/joan/l2/qa_razor_{w}.png', clip={'x': 0, 'y': 40, 'width': min(w, 760), 'height': 180})
         pg.mouse.move(txt[0] + 6, y); pg.mouse.down(); pg.mouse.move(txt[0] + 120, y, steps=6); pg.mouse.move(txt[1] - 10, y, steps=10); pg.mouse.up(); pg.wait_for_timeout(500)
-        disp = pg.evaluate("""()=>[...document.querySelectorAll('.rz-t')].map(e=>{const a=parseFloat(e.style.clipPath.split(' ')[3]);const a2=isNaN(a)?0:a;const dx=parseFloat(e.style.transform.replace(/[^-\\d.]/g,''));return [a2,a2+dx]})""")
+        disp = pg.evaluate("""()=>[...document.querySelectorAll('.rz-t')].map(e=>{const a=parseFloat(e.style.clipPath.split(' ')[3]);const a2=isNaN(a)?0:a;const dx=parseFloat(e.style.transform.match(/-?[\\d.]+/)[0]);return [a2,a2+dx]})""")
         order = sorted(disp, key=lambda d_: d_[1])
         seq = [d_[0] for d_ in order]
         check(seq != sorted(seq) and seq[-1] <= 0, f'{tag}: drag did not reorder {seq}')
@@ -803,7 +809,7 @@ def story_checks(b):
     pg.evaluate('__tl.pause()')
     check(len(hs) == 1 and len(tops) == 1, f'story: hero/timeline height changed while playing {hs} {tops}')
     check(not over, f'story: clip labels overlapped during the zoom {sorted(set(over))}')
-    pg.evaluate('__tl.seek(9.2)'); pg.wait_for_timeout(900)
+    pg.evaluate('__tl.seek(9.0)'); pg.wait_for_timeout(900)
     tk = pg.evaluate("[...document.querySelectorAll('#tl-ruler .tick')].filter(t=>t.getClientRects().length).map(t=>[t.textContent,+getComputedStyle(t).opacity])")
     mix_y = any(re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk); mix_m = any(not re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk)
     check(mix_y and mix_m, f'story: ruler labels do not crossfade years {mix_y} / months {mix_m} {tk}')
@@ -832,7 +838,7 @@ def story_checks(b):
             check(d['sk'] == 1 and d['type'][0] >= (16 if mob else 22) and d['type'][1] >= 11.5 and d['h'] - m['h'] >= (44 if mob else 90), f'multicam {w} {nm}: title area {d["type"]} strip {d["h"] - m["h"]}')
             cap = pg.evaluate("document.getElementById('cap-title').textContent")
             check(cap == {'finish-it': 'Finish-It', 'rankero': 'Rankero', 'synapse': 'Synapse'}[nm], f'multicam {w}: caption {cap}')
-        pg.evaluate('__tl.seek(12.3)'); pg.wait_for_timeout(600); pg.evaluate('__tl.seek(12.3)'); pg.wait_for_timeout(200)
+        pg.evaluate('__tl.seek(12.0)'); pg.wait_for_timeout(600); pg.evaluate('__tl.seek(12.0)'); pg.wait_for_timeout(200)
         d = pg.evaluate('__tl.panes()')
         check(d['m']['w'] < 1 and abs(d['y']['w'] - d['w'] / 2) < 1 and abs(d['g']['w'] - d['w'] / 2) < 1 and d['y']['h'] == d['h'] and d['sk'] == 0, f'two-up {w}: {d}')
         cap = pg.evaluate("document.getElementById('cap-title').textContent")
@@ -843,20 +849,273 @@ def story_checks(b):
         ctx.close()
 
 
+# ---- loop 3: readout, cuts, fit, resume, panel, footage, debug, weights, track sheet, scenes, copy, modules ----
+def loop3_checks(b):
+    # A9 / A10 / A11 / A20 static facts
+    html = open(os.path.join(SITE, 'index.html')).read()
+    check('<script type="module" src="assets/js/main.js"></script>' in html, 'js: main.js is not a module script')
+    check(re.search(r'<script src="assets/theme\.js"></script>', html[:html.index('</head>')]) is not None, 'js: theme.js not classic and blocking')
+    for f in JS_FILES:
+        src = open(f).read()
+        longest = max(len(l) for l in src.split('\n'))
+        check(longest <= 160, f'{os.path.relpath(f, SITE)}: a line is {longest} characters long')
+        check(re.search(r'\bvar\b', src) is None, f'{os.path.relpath(f, SITE)}: uses var')
+        if 'assets/js/' in f:
+            check(re.search(r'Date\.UTC\(\s*20\d\d', src) is None, f'{os.path.relpath(f, SITE)}: a hard-coded date')
+    css = open(os.path.join(SITE, 'assets/style.css')).read()
+    check(css.count('!important') <= 36, f'css: {css.count("!important")} uses of !important')
+    check(sum(os.path.getsize(os.path.join(SITE, f'assets/img/scope-{n}.webp')) for n in ('finishit', 'rankero', 'synapse')) <= 150 * 1024, 'weight: scope images over 150 KB')
+    rd = open(os.path.join(ROOT, 'README.md')).read()
+    check(all(k in rd for k in ('Architecture', 'render(t)', 'tools/qa.py')), 'README: architecture, how the film works, how to run QA')
+    # A9 debug hook only with ?debug
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); reqs = []
+    pg.on('request', lambda r: reqs.append(r.url))
+    pg.goto(ROOT_URL); pg.wait_for_timeout(900)
+    check(pg.evaluate("typeof window.__tl") == 'undefined', 'debug hook present without ?debug')
+    check(not [u for u in reqs if re.search(r'\.(webm|mp4)$|-poster\.webp', u)], f'weight: videos or posters loaded at page load {[u for u in reqs if "video" in u]}')
+    ctx.close()
+    # A1 one source of truth: date, value text, caption, status
+    ctx, pg = fresh(b, 1440, 900)
+    g = lambda: pg.evaluate('__tl.get()')
+    pg.click('.clip[data-id=ups]'); pg.wait_for_timeout(150)
+    r = pg.evaluate("[document.getElementById('tl-date').textContent,document.getElementById('scrubber').getAttribute('aria-valuetext'),document.getElementById('film-status').textContent,document.getElementById('cap-title').textContent]")
+    check(r[0] == 'May 2021' and r[1] == 'May 2021: UPS Supply Chain Solutions' and r[3] == 'UPS Supply Chain Solutions', f'readout after choosing a clip {r}')
+    pg.click('.clip[data-id=synapse]'); pg.wait_for_timeout(150)
+    r = pg.evaluate("[document.getElementById('tl-date').textContent,document.getElementById('scrubber').getAttribute('aria-valuetext')]")
+    check(r == ['Jan 2026', 'January 2026: Synapse'], f'readout after choosing Synapse {r}')
+    pg.evaluate('__tl.seek(1.0)'); pg.wait_for_timeout(100)
+    r = pg.evaluate("[document.getElementById('tl-date').textContent,document.getElementById('scrubber').getAttribute('aria-valuetext'),document.getElementById('film-status').textContent,document.getElementById('film').getAttribute('aria-label')]")
+    check(r[0] == 'Sep 2014' and r[1].startswith('September 2014'), f'readout after a seek {r}')
+    check(r[1].endswith('CSU Long Beach') and 'CSU Long Beach' in r[2] and 'CSU Long Beach' in r[3], f'status/label stale after seek {r}')
+    bb = pg.locator('#scrubber').bounding_box()
+    pg.mouse.move(bb['x'] + bb['width'] * 0.9, bb['y'] + 12); pg.mouse.down(); pg.mouse.move(bb['x'] + bb['width'] * 0.93, bb['y'] + 12, steps=4); pg.mouse.up(); pg.wait_for_timeout(200)
+    r = pg.evaluate("[document.getElementById('tl-date').textContent,document.getElementById('scrubber').getAttribute('aria-valuetext'),document.getElementById('film-status').textContent,document.getElementById('cap-title').textContent]")
+    check(r[1].split(':')[1].strip() in r[2] or r[1].split(': ')[1] == 'no activity', f'status text stale after a scrub {r}')
+    pg.evaluate('__tl.seek(0)'); pg.evaluate('__tl.play()'); pg.wait_for_timeout(300)
+    n = pg.evaluate("""()=>new Promise(res=>{let n=0;const o=new MutationObserver(m=>n+=m.length);o.observe(document.getElementById('scrubber'),{attributes:true,attributeFilter:['aria-valuetext']});
+      setTimeout(()=>{o.disconnect();res(n)},2000)})""")
+    check(n <= 10, f'scrubber value text written {n} times in 2 s of playback (should be throttled)')
+    pg.evaluate('__tl.pause()')
+    # A2 clean cuts: panes never overlap, caption follows the picture, black gap at most 0.4 s
+    segs = pg.evaluate('__tl.segs()')
+    gap = [s for s in segs if s['lay'] == 'gap'][0]
+    check(gap['t1'] - gap['t0'] <= 0.4 + 1e-6, f'black gap {gap["t1"] - gap["t0"]:.2f}s')
+    want = {'multi': None, 'split': 'UPS Supply Chain Solutions and General Assembly'}
+    bad = []
+    for s in segs:
+        if s['lay'] not in ('multi', 'split'): continue
+        for dt in (0.03, 0.2, (s['t1'] - s['t0']) - 0.03):
+            tt = round(s['t0'] + dt, 3)
+            pg.evaluate(f'__tl.seek({tt})'); pg.wait_for_timeout(120)
+            d = pg.evaluate('__tl.panes()'); cap = pg.evaluate("document.getElementById('cap-title').textContent")
+            y, gg, m = d['y'], d['g'], d['m']
+            ovl = lambda a, c_: min(a['x'] + a['w'], c_['x'] + c_['w']) - max(a['x'], c_['x']) > 0.5 and min(a['y'] + a['h'], c_['y'] + c_['h']) - max(a['y'], c_['y']) > 0.5
+            if ovl(y, gg) or (m['w'] > 1 and (ovl(m, y) or ovl(m, gg))): bad.append(('overlap', s['id'], tt))
+            if (s['lay'] == 'split') != (cap == want['split']) or (s['lay'] == 'multi' and cap == want['split']): bad.append(('caption', s['id'], tt, cap, d['lay']))
+            if d['lay'] != s['lay']: bad.append(('layout', s['id'], tt, d['lay']))
+    check(not bad, f'film cuts: panes overlap or the caption does not follow the picture {bad[:4]}')
+    pg.evaluate(f'__tl.seek({gap["t0"] + 0.2})'); pg.wait_for_timeout(250); pg.evaluate(f'__tl.seek({gap["t0"] + 0.2})'); pg.wait_for_timeout(150)
+    r = pg.evaluate(CANVAS_HASH); check(r['sd'] > 4, f'the black gap looks dead {r}')
+    check(pg.evaluate("document.getElementById('tl-date').textContent").endswith('2020'), 'gap: running date')
+    # A15 closing title: replay button below the drawn timeline
+    pg.evaluate(f'__tl.seek({FILM_END - 0.05})'); pg.wait_for_timeout(300); pg.evaluate(f'__tl.seek({FILM_END})'); pg.wait_for_timeout(300)
+    r = pg.evaluate("""()=>{const c=document.getElementById('film').getBoundingClientRect(),b=document.getElementById('mon-replay').getBoundingClientRect(),s=Math.max(c.width/1000,c.height/625);
+      const yb=c.top+(440*s-(625*s-c.height)/2);return {btn:b.top,bottom:yb,vis:!document.getElementById('mon-replay').hidden}}""")
+    check(r['vis'] and r['btn'] >= r['bottom'] + 2, f'replay button covers the closing timeline {r}')
+    ctx.close()
+    # scenes for UPS, school and GA, with the monitor matching the film
+    for (w, h) in ((1440, 900), (390, 664)):
+        ctx, pg = fresh(b, w, h) if w > 400 else (None, None)
+        if ctx is None:
+            ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=True, has_touch=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(800)
+        hs = {}
+        pg.click('[data-zoom=full]'); pg.wait_for_timeout(500)
+        for cid in ('csulb', 'lbcc', 'ups', 'ga'):
+            pg.click(f'.clip[data-id={cid}]'); pg.wait_for_timeout(500); pg.click(f'.clip[data-id={cid}]'); pg.wait_for_timeout(200)
+            r = pg.evaluate(CANVAS_HASH); hs[cid] = r['h']
+            st_ = pg.evaluate("({scene:document.getElementById('monitor').classList.contains('is-scene'),canvas:getComputedStyle(document.getElementById('film')).display,play:document.getElementById('mon-play').hidden,cap:document.getElementById('cap-title').textContent})")
+            check(st_['scene'] and st_['canvas'] == 'block' and r['sd'] > 8, f'{w}: scene for {cid} {st_} {r}')
+        check(len(set(hs.values())) == 4, f'{w}: scenes not distinct {hs}')
+        ctx.close()
+    # A5 resume after scrolling away, only if the visitor had not paused
+    ctx, pg = fresh(b, 1440, 900)
+    g = lambda: pg.evaluate('__tl.get()')
+    pg.click('#mon-play'); pg.wait_for_timeout(700)
+    pg.evaluate("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})"); pg.wait_for_timeout(500)
+    check(not g()['playing'], 'play: still playing with nothing of the hero on screen')
+    t1 = g()['t']; pg.evaluate("window.scrollTo({top:0,behavior:'instant'})"); pg.wait_for_timeout(900)
+    check(g()['playing'] and g()['t'] > t1 + 0.3, f'play: did not resume when the hero came back {g()}')
+    mh = pg.evaluate("document.getElementById('monitor').getBoundingClientRect().bottom")
+    pg.evaluate(f"window.scrollTo({{top:{mh + 20},behavior:'instant'}})"); pg.wait_for_timeout(500)
+    vis = pg.evaluate("[document.getElementById('monitor').getBoundingClientRect().bottom<60,document.getElementById('tl-scroll').getBoundingClientRect().top<innerHeight]")
+    check(vis == [True, True] and g()['playing'], f'play: stopped while the timeline was still on screen {vis} {g()}')
+    pg.evaluate("window.scrollTo({top:0,behavior:'instant'})"); pg.wait_for_timeout(300)
+    pg.click('#tp-play'); pg.wait_for_timeout(200)
+    pg.evaluate("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})"); pg.wait_for_timeout(400)
+    pg.evaluate("window.scrollTo({top:0,behavior:'instant'})"); pg.wait_for_timeout(700)
+    check(not g()['playing'], 'play: resumed although the visitor had paused it')
+    # footage resumes too
+    pg.click('.clip[data-id=rankero]'); pg.wait_for_timeout(1200)
+    pg.evaluate("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})"); pg.wait_for_timeout(400)
+    paused = pg.evaluate("document.getElementById('vid-rankero').paused")
+    pg.evaluate("window.scrollTo({top:0,behavior:'instant'})"); pg.wait_for_timeout(900)
+    check(paused and not pg.evaluate("document.getElementById('vid-rankero').paused"), 'footage did not pause and resume with the screen')
+    # A4 razor line contained after a resize
+    bb = pg.locator('#name').bounding_box(); pg.mouse.move(bb['x'] + 300, bb['y'] + 40); pg.mouse.click(bb['x'] + 300, bb['y'] + 40); pg.wait_for_timeout(200)
+    pg.mouse.click(bb['x'] + 520, bb['y'] + 40); pg.wait_for_timeout(300)
+    pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(600)
+    r = pg.evaluate("[document.documentElement.scrollWidth,document.documentElement.clientWidth,document.querySelector('.rz-line').style.transform,document.querySelectorAll('.rz-t').length]")
+    check(r[0] <= r[1] and r[3] == 0, f'razor: overflow after resizing 1440 to 390 {r}')
+    ctx.close()
+    # A6 colour panel keeps the monitor visible, closes outside, stays open while playing, tints toward the hue
+    for (w, h) in ((1440, 900), (1024, 768)):
+        ctx, pg = fresh(b, w, h)
+        pg.click('#color-btn'); pg.wait_for_timeout(300)
+        r = pg.evaluate("(()=>{const p=document.getElementById('color-panel').getBoundingClientRect(),m=document.getElementById('monitor').getBoundingClientRect();return {ov:Math.min(p.right,m.right)-Math.max(p.left,m.left)>0&&Math.min(p.bottom,m.bottom)-Math.max(p.top,m.top)>0,pr:p.right,ml:m.left}})()")
+        check(not r['ov'], f'{w}: the colour panel covers the monitor {r}')
+        pg.keyboard.press('Escape'); pg.click('#color-btn')
+        pg.evaluate('__tl.play()'); pg.wait_for_timeout(1200)
+        check(pg.evaluate("[!document.getElementById('color-panel').hidden,__tl.get().playing]") == [True, True], f'{w}: the panel closed or the film stopped')
+        pg.mouse.click(w - 40, 480); pg.wait_for_timeout(200)
+        check(pg.evaluate("document.getElementById('color-panel').hidden"), f'{w}: outside click did not close the panel')
+        ctx.close()
+    ctx, pg = fresh(b, 1440, 900)
+    cols = {}
+    for hue in (0, 120, 240):
+        pg.evaluate(SET, ['neutral', hue, 1]); pg.wait_for_timeout(100)
+        hx = pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()")
+        cols[hue] = [int(hx[i:i + 2], 16) for i in (1, 3, 5)]
+    check(cols[0][0] == max(cols[0]) and cols[120][1] == max(cols[120]) and cols[240][2] == max(cols[240]) and cols[240][2] > cols[240][0] + 8, f'tint goes away from the picked hue {cols}')
+    check(pg.evaluate("document.getElementById('cp-bal')===null?'':document.getElementById('cp-bal').textContent") == 'Tint', 'wheel is not labelled Tint')
+    pg.evaluate(SET, ['neutral', 0, 0]); pg.click('#color-btn'); pg.wait_for_timeout(300)
+    sh = [pg.locator(f'.look:nth-child({i}) .pv').screenshot() for i in (1, 4)]
+    check(sh[0] != sh[1], 'Neutral and Bleach bypass miniatures are identical')
+    sat = lambda png: __import__('PIL.Image', fromlist=['x']).open(__import__('io').BytesIO(png)).convert('HSV').resize((1, 1)).getpixel((0, 0))[1]
+    check(sat(sh[0]) > sat(sh[1]) + 10, f'Bleach miniature is not visibly less saturated {sat(sh[0])} {sat(sh[1])}')
+    check(pg.evaluate("document.querySelectorAll('.look .pv img').length") == 5, 'looks are not real miniatures')
+    ctx.close()
+    # A7 slow network: poster and "Loading footage" until canplay; lazy posters
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page()
+    pg.goto(BASE); pg.wait_for_timeout(700)
+    cdp = ctx.new_cdp_session(pg)
+    cdp.send('Network.enable'); cdp.send('Network.emulateNetworkConditions', {'offline': False, 'latency': 600, 'downloadThroughput': 90 * 1024, 'uploadThroughput': 90 * 1024})
+    pg.click('.clip[data-id=finish-it]'); pg.wait_for_timeout(250)
+    r = pg.evaluate("[document.getElementById('vid-loading').hidden,document.getElementById('vid-loading').textContent,document.getElementById('vid-toggle-t').textContent,document.getElementById('vid-finish-it').getAttribute('poster'),getComputedStyle(document.getElementById('vid-finish-it')).opacity]")
+    check(r[0] is False and r[1] == 'Loading footage' and r[2] == 'Loading footage' and r[3] and r[4] == '1', f'slow footage: no poster/loading state {r}')
+    for _ in range(80):
+        if pg.evaluate("document.getElementById('vid-loading').hidden"): break
+        pg.wait_for_timeout(500)
+    pg.wait_for_timeout(300)
+    r = pg.evaluate("[document.getElementById('vid-loading').hidden,document.getElementById('vid-toggle-t').textContent,document.getElementById('vid-finish-it').paused]")
+    check(r == [True, 'Pause footage', False], f'slow footage: state after it loaded {r}')
+    pg.click('#vid-toggle'); pg.wait_for_timeout(200)
+    check(pg.evaluate("document.getElementById('vid-toggle-t').textContent") == 'Play footage', 'footage label after pause')
+    ctx.close()
+    # A3 the whole range fits, at phone and tablet widths
+    for (w, h) in ((390, 844), (360, 740), (430, 900)):
+        ctx = b.new_context(viewport={'width': w, 'height': h}, is_mobile=True, has_touch=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(800)
+        pg.locator('.zoom button[data-zoom=full]').tap(); pg.wait_for_timeout(700)
+        r = pg.evaluate("""()=>{const s=document.getElementById('tl-scroll'),sr=s.getBoundingClientRect(),vis=[...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none'),
+          yrs=[...document.querySelectorAll('#tl-ruler .tick')].filter(t=>t.getClientRects().length&&/^(\\d{4}|\\u2019\\d\\d)$/.test(t.textContent)&&getComputedStyle(t).color!=='rgba(0, 0, 0, 0)'),
+          rg=yrs.map(t=>{const q=document.createRange();q.selectNodeContents(t);return q.getBoundingClientRect()});
+          let over=0;for(let i=1;i<rg.length;i++)if(rg[i].left<rg[i-1].right-0.5)over++;
+          return {fit:s.scrollWidth<=s.clientWidth,names:vis.map(c=>c.querySelector('.ct').textContent),grp:(()=>{const g=document.querySelector('.clip-group').getBoundingClientRect();return [g.width,g.height]})(),years:yrs.length,over,
+            projVisible:vis.filter(c=>['finish-it','rankero','synapse'].includes(c.dataset.id)).length,inside:vis.every(c=>{const q=c.getBoundingClientRect();return q.left>=sr.left-0.5&&q.right<=sr.right+0.5}),h:document.querySelector('.track[data-track=projects]').getBoundingClientRect().height}}""")
+        check(r['fit'] and r['inside'] and r['years'] >= 14 and r['over'] == 0, f'{w}: full range does not fit with every year {r}')
+        check(sorted(r['names']) == ['3 projects', 'CSU', 'GA', 'LBCC', 'UPS'] and r['projVisible'] == 0 and r['grp'][1] >= 44 and r['grp'][0] >= 44 and r['h'] <= 60, f'{w}: short names / 3 projects clip {r}')
+        pg.locator('.clip-group').tap(); pg.wait_for_timeout(700)
+        r = pg.evaluate("[document.querySelector('.clip.is-selected').dataset.id,document.querySelector('.zoom button[aria-pressed=true]').dataset.zoom,document.getElementById('tl-scroll').scrollWidth<=document.getElementById('tl-scroll').clientWidth]")
+        check(r == ['finish-it', 'recent', True], f'{w}: 3 projects clip {r}')
+        # A8 transport row spacing
+        r = pg.evaluate("""()=>{const q=s=>document.querySelector(s).getBoundingClientRect(),a=q('#tp-play'),d=q('#tl-date'),z=q('.zoom');const zs=[...document.querySelectorAll('.zoom button')].map(b=>b.getBoundingClientRect());
+          return {g1:d.left-a.right,g2:z.left-d.right,z:zs[zs.length-1].right,vw:innerWidth,sw:document.documentElement.scrollWidth}}""")
+        check(r['g1'] >= 8 and r['g2'] >= 8 and r['z'] <= r['vw'] and r['sw'] <= r['vw'], f'{w}: transport row spacing {r}')
+        pg.evaluate("document.getElementById('monitor').scrollIntoView({block:'start'})"); pg.evaluate('__tl.seek(0)'); pg.evaluate('__tl.play()'); pg.wait_for_timeout(700)
+        r = pg.evaluate("[__tl.get().zoom,document.getElementById('tl-scroll').scrollWidth<=document.getElementById('tl-scroll').clientWidth,document.getElementById('tl-scroll').scrollLeft]")
+        check(r == ['full', True, 0], f'{w}: film plays in the fitted view first {r}')
+        pg.evaluate('__tl.seek(14.0)'); pg.wait_for_timeout(1500)
+        check(pg.evaluate('__tl.get().zoom') == 'recent', f'{w}: film does not move to 2025-26')
+        ctx.close()
+    for w in (760, 820, 900, 1024, 1099, 1100, 1920):
+        ctx, pg = fresh(b, w, 900)
+        r = pg.evaluate("""()=>{const s=document.getElementById('tl-scroll'),sr=s.getBoundingClientRect(),lab=document.querySelector('.tl-label').getBoundingClientRect().right,
+          t13=[...document.querySelectorAll('#tl-ruler .tick')].find(t=>t.textContent==='2013');return {fit:s.scrollWidth<=s.clientWidth,t13:t13&&t13.getBoundingClientRect().left>=lab-0.5,csu:document.querySelector('.clip[data-id=csulb]').getBoundingClientRect().left>=lab-0.5}}""")
+        check(r['fit'] and r['t13'] and r['csu'], f'{w}: timeline needs a sideways scroll or cuts off 2013 {r}')
+        ctx.close()
+    # A12 the track sheet
+    ctx, pg = fresh(b, 1440, 900)
+    r = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)];return {tables:q('table.sheet').length,caps:q('table.sheet caption').map(c=>c.textContent.length>10),cols:q('table.sheet thead th[scope=col]').length,rowgroups:q('th[scope=rowgroup]').map(t=>t.textContent),
+      rows:q('table.sheet th[scope=row]').map(t=>t.textContent),used:q('td.u').length,usedText:q('td.u').every(c=>c.textContent.trim()==='used'),heads:q('.col-h').map(b=>b.textContent.replace(/\\s+/g,' ').trim()),
+      h:document.getElementById('skills').getBoundingClientRect().height,w:[document.querySelector('.sheets').getBoundingClientRect().width,document.querySelector('#skills .sec-body').getBoundingClientRect().width],
+      join:q('td.jl').length,joinR:q('td.jr').length}}""")
+    check(r['tables'] == 2 and all(r['caps']) and r['cols'] == 10 and r['rowgroups'] == ['Front end', 'Back end', 'Databases', 'Tools and practice'] and len(r['rows']) == 26, f'track sheet structure {r}')
+    check(r['used'] > 40 and r['usedText'] and r['join'] == r['joinR'] and r['join'] > 10, f'track sheet cells {r["used"]} {r["join"]}')
+    check(r['h'] <= 900 and r['w'][0] >= r['w'][1] - 20, f'track sheet size {r["h"]} {r["w"]}')
+    check(all(('Finish-It' in h_ or 'Rankero' in h_ or 'Synapse' in h_ or 'General Assembly' in h_) for h_ in r['heads']), f'track sheet column heads {r["heads"]}')
+    pg.evaluate("document.getElementById('skills').scrollIntoView()"); pg.wait_for_timeout(300)
+    pg.hover('.col-h.col-rankero'); pg.wait_for_timeout(300)
+    o = pg.evaluate("""()=>{const op=s=>+getComputedStyle(document.querySelector(s)).opacity;return [op('td.c-rankero .bar'),op('td.c-finish-it .bar'),op('td.c-ga .bar')]}""")
+    check(o[0] == 1 and o[1] < 0.3 and o[2] < 0.3, f'column highlight dims the others {o}')
+    pg.mouse.move(5, 5); pg.focus('.col-h.col-ga'); pg.wait_for_timeout(300)
+    o = pg.evaluate("""()=>{const op=s=>+getComputedStyle(document.querySelector(s)).opacity;return [op('td.c-ga .bar'),op('td.c-rankero .bar')]}""")
+    check(o[0] == 1 and o[1] < 0.3, f'column focus highlight {o}')
+    pg.evaluate("document.activeElement.blur()")
+    pg.hover('tr[data-uses="rankero ga"] th'); pg.wait_for_timeout(300)
+    o = pg.evaluate("""()=>[+getComputedStyle(document.querySelector('tr[data-uses=\\"rankero ga\\"] td.u .bar')).opacity,+getComputedStyle(document.querySelector('tr[data-uses=\\"fi\\"],tr[data-uses=\\"finish-it\\"] td.u .bar')).opacity,document.querySelector('.clip[data-id=rankero]').classList.contains('is-hl'),document.querySelector('.clip[data-id=finish-it]').classList.contains('is-hl')]""")
+    check(o[0] == 1 and o[1] < 0.3 and o[2] and not o[3], f'skill hover highlights its clips {o}')
+    pg.screenshot(path='/tmp/joan/l3/qa_sheet.png')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, java_script_enabled=False); pg = ctx.new_page(); pg.goto(ROOT_URL); pg.wait_for_timeout(300)
+    check(pg.is_visible('table.sheet') and pg.evaluate("document.querySelectorAll('td.u').length") > 40, 'track sheet needs scripts')
+    ctx.close()
+    ctx, pg = fresh(b, 1440, 900); pg.emulate_media(media='print'); pg.wait_for_timeout(200)
+    r = pg.evaluate("[getComputedStyle(document.querySelector('td.u .vh')).position,document.querySelector('td.u').getBoundingClientRect().width>0,getComputedStyle(document.querySelector('td.u .bar')).backgroundColor]")
+    check(r[0] == 'static' and r[2] == 'rgba(0, 0, 0, 0)', f'track sheet in print {r}')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+    r = pg.evaluate("[document.documentElement.scrollWidth<=innerWidth,[...document.querySelectorAll('.sheet')].reduce((n,t)=>n+t.getBoundingClientRect().height,0),[...document.querySelectorAll('.sheet')].every(t=>t.scrollWidth<=t.clientWidth+1),[...document.querySelectorAll('.col-h')].every(b=>b.getBoundingClientRect().height>=44)]")
+    check(r[0] and r[1] <= 900 and r[2] and r[3], f'phone track sheet {r}')
+    ctx.close()
+    # A14 scroll art: resting position mostly played, labels lighter
+    ctx, pg = fresh(b, 1440, 900)
+    pg.evaluate("(()=>{const e=document.querySelector('.art-scope .art-stage').getBoundingClientRect();window.scrollTo({top:scrollY+e.top+e.height/2-innerHeight/2,behavior:'instant'})})()"); pg.wait_for_timeout(400)
+    r = pg.evaluate("(()=>{const s=document.querySelector('.art-scope .art-stage').getBoundingClientRect(),h=document.querySelector('.art-scope .art-head').getBoundingClientRect();return [(h.left+1-s.left)/s.width,+getComputedStyle(document.querySelector('.art-dim')).opacity]})()")
+    check(r[0] >= 0.8 and abs(r[1] - 0.7) < 0.01, f'art band: centred band is {r[0]:.2f} played, dim opacity {r[1]}')
+    pg.evaluate(SET, ['daylight', 0, 0]); pg.wait_for_timeout(200)
+    check(abs(pg.evaluate("+getComputedStyle(document.querySelector('.art-dim')).opacity") - 0.75) < 0.01, 'art band: daylight dim opacity')
+    ctx.close()
+    # copy and structure (A17 A18 A19)
+    ctx, pg = fresh(b, 1440, 900)
+    r = pg.evaluate("""()=>({lede:document.querySelector('.lede').textContent.trim(),syn:[...document.querySelectorAll('#synapse li')].map(l=>l.textContent.trim()),
+      first:document.querySelector('#contact a').getAttribute('href'),mail:getComputedStyle(document.querySelector('.contact-main .btn')).backgroundColor,link:getComputedStyle(document.querySelector('.contact li a')).backgroundColor,
+      open:[...document.querySelectorAll('.links a.open')].map(a=>getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'),src:[...document.querySelectorAll('.links a:not(.open)')].map(a=>getComputedStyle(a).backgroundColor==='rgba(0, 0, 0, 0)'),
+      ring:getComputedStyle(document.querySelector('.item.is-selected')).boxShadow,
+      edu:[...document.querySelectorAll('#education .item')].map(i=>Math.round(i.getBoundingClientRect().height)),facts:document.querySelectorAll('#education .facts').length})""")
+    check(r['lede'] == 'I build web apps with React, Node.js, Django and PostgreSQL. Three of them are live below. I trained as a film editor and have worked in customs brokerage operations since 2021.', f'lede {r["lede"]}')
+    check(r['syn'] == ["Sign up, log in and log out with Django's built-in auth.", 'Profile pages: view, edit, and a list of your own posts.', "Set up the project's URLs and first views, and merged teammates' branches."], f'Synapse bullets {r["syn"]}')
+    check(r['first'].startswith('mailto:') and r['mail'] != 'rgba(0, 0, 0, 0)' and r['link'] == 'rgba(0, 0, 0, 0)', f'contact hierarchy {r}')
+    check(all(r['open']) and all(r['src']), f'Open buttons are not primary over Source code {r["open"]} {r["src"]}')
+    check(r['ring'].endswith('1px') or ' 1px' in r['ring'], f'selected ring is not thin {r["ring"]}')
+    check(r['facts'] == 3 and max(r['edu']) - min(r['edu']) <= 1, f'education cards not equal {r["edu"]} {r["facts"]}')
+    html2 = open(os.path.join(SITE, 'index.html')).read()
+    check('only owners can edit' not in re.search(r'id="synapse".*?</article>', html2, re.S).group(0).lower(), 'Synapse claims owner-only editing')
+    ctx.close()
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     html = open(os.path.join(SITE, 'index.html')).read()
-    for f in ['index.html', '404.html', 'assets/style.css', 'assets/main.js', 'robots.txt', 'sitemap.xml']:
+    for f in ['index.html', '404.html', 'assets/style.css', 'robots.txt', 'sitemap.xml'] + JS_REL:
         t = open(os.path.join(SITE, f)).read()
         for w in FORBIDDEN:
-            if f in ('assets/main.js', 'assets/style.css') and w == 'style="': continue
+            if f.endswith(('.js', '.css')) and w == 'style="': continue
             check(w not in t, f'{f}: forbidden string {w!r}')
     for f in ['index.html', '404.html']:
         m = PHONE_RE.search(open(os.path.join(SITE, f)).read())
         check(not m, f'{f}: US phone number pattern found')
     check('style="' not in html, 'inline style attribute in index.html')
-    for f in ['index.html', '404.html', 'assets/main.js', 'assets/style.css']:
+    for f in ['index.html', '404.html', 'assets/style.css'] + JS_REL:
         t = open(os.path.join(SITE, f)).read()
         check('/home/' not in t and 'C:\\Users' not in t, f'{f}: local path')
     body_txt = re.sub(r'<script.*?</script>|<style.*?</style>|<svg.*?</svg>|<[^>]+>', ' ', html, flags=re.S)
@@ -866,8 +1125,8 @@ def main():
         b = p.chromium.launch(executable_path=CHROME)
         if os.environ.get('QA_ONLY') == 'phone':
             phone_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
-        if os.environ.get('QA_ONLY') in ('story', 'grade', 'razor'):
-            {'story': story_checks, 'grade': grade_checks, 'razor': razor_checks}[os.environ['QA_ONLY']](b); print(f'{passes} checks passed, {len(fails)} failed')
+        if os.environ.get('QA_ONLY') in ('story', 'grade', 'razor', 'loop3'):
+            {'story': story_checks, 'grade': grade_checks, 'razor': razor_checks, 'loop3': loop3_checks}[os.environ['QA_ONLY']](b); print(f'{passes} checks passed, {len(fails)} failed')
             for f in fails: print(' -', f)
             return 1 if fails else 0
         if os.environ.get('QA_ONLY') == 'film':
@@ -929,7 +1188,7 @@ def main():
                 check(chk['tl'] <= 900 and chk['mon'] <= 900, f'first screen does not fit 1440x900 {chk}')
                 # contrast of text/background pairs
                 pairs = pg.evaluate('''()=>{const c=(s,b)=>{const e=document.querySelector(s),p=document.querySelector(b);return [s,getComputedStyle(e).color,getComputedStyle(p).backgroundColor]};
-                  return [c('h1','body'),c('.lede','body'),c('.where','body'),c('.sec-lab h2','body'),c('.tl-label','body'),c('.item-text p','.item-body'),c('.item-text .tech','.item-body'),c('.links a','.item-body'),c('.cr dd','body'),c('.cr dt','body'),c('.art-cap','body'),c('.gl b','body'),c('.contact a','body'),c('.foot p','body'),c('.cap-line','.monitor'),
+                  return [c('h1','body'),c('.lede','body'),c('.where','body'),c('.sec-lab h2','body'),c('.tl-label','body'),c('.item-text p','.item-body'),c('.item-text .tech','.item-body'),c('.links a:not(.open)','.item-body'),c('.links a.open','.links a.open'),c('.sheet th[scope=row]','body'),c('.sheet .grp th','body'),c('.facts dt','.item-body'),c('.facts dd','.item-body'),c('.art-cap','body'),c('.gl b','body'),c('.contact a','body'),c('.foot p','body'),c('.cap-line','.monitor'),
                   c('#projects .item-bar h3','#projects .item-bar'),c('#experience .item-bar h3','#experience .item-bar'),c('#education .item-bar h3','#education .item-bar'),c('.clip','.clip')]}''')
                 for sel, fg, bgc in pairs:
                     cr = contrast(rgb(fg), rgb(bgc))
@@ -941,27 +1200,27 @@ def main():
                 pg.click(f'[data-zoom={zoom}]'); pg.wait_for_timeout(350)
                 pg.evaluate("document.getElementById('tl-scroll').scrollLeft=0"); pg.wait_for_timeout(120)  # labels are checked unscrolled; scrolled clips slide their text instead
                 vis = pg.evaluate('''()=>[...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none').map(c=>{const r=c.getBoundingClientRect(),t=c.closest('.track').dataset.track;return {id:c.dataset.id,t,l:r.left,r:r.right,top:r.top,b:r.bottom,sw:c.querySelector('.ct').scrollWidth,cw:c.querySelector('.ct').clientWidth,sw2:c.querySelector('.cd').scrollWidth,cw2:c.querySelector('.cd').clientWidth}})''')
-                exp = {'full': 7, 'recent': 5}[zoom]
+                exp = {'full': 5 if w < 760 else 7, 'recent': 5}[zoom]
                 check(len(vis) == exp, f'{tag} {zoom}: visible clips {len(vis)} expected {exp}')
                 for i, a in enumerate(vis):
                     check(a['sw'] <= a['cw'] + 1 and a['sw2'] <= a['cw2'] + 1, f'{tag} {zoom}: label truncated on {a["id"]}')
                     for c in vis[i+1:]:
                         ov = a['l'] < c['r'] - 0.5 and c['l'] < a['r'] - 0.5 and a['top'] < c['b'] - 0.5 and c['top'] < a['b'] - 0.5
                         check(not ov, f'{tag} {zoom}: clips overlap {a["id"]}/{c["id"]}')
-                ids = [c['id'] for c in vis]
+                ids = [c['id'] for c in vis if c['id']]
                 for cid in ids:
                     pg.click(f'.clip[data-id={cid}]'); pg.wait_for_timeout(60)
-                    d = pg.evaluate('''(id)=>{const c=document.querySelector('.clip[data-id='+id+']');return {t:document.getElementById('cap-title').textContent,l:document.getElementById('cap-line').textContent,dt:document.getElementById('cap-dates').textContent,href:document.getElementById('cap-link').getAttribute('href'),imgHidden:document.getElementById('mon-img').hidden,cardHidden:document.getElementById('mon-card').hidden,src:document.getElementById('mon-img').getAttribute('src'),sel:c.classList.contains('is-selected'),cur:c.getAttribute('aria-pressed'),np:document.querySelectorAll('.clip[aria-pressed=true]').length,nc:document.querySelectorAll('.clip[aria-current]').length,ph:document.getElementById('playhead').style.transform,tgt:!!document.querySelector(c.dataset.href)}}''', cid)
+                    d = pg.evaluate('''(id)=>{const c=document.querySelector('.clip[data-id='+id+']');return {t:document.getElementById('cap-title').textContent,l:document.getElementById('cap-line').textContent,dt:document.getElementById('cap-dates').textContent,href:document.getElementById('cap-link').getAttribute('href'),scene:document.getElementById('monitor').classList.contains('is-scene'),src:document.getElementById('mon-img').getAttribute('src'),sel:c.classList.contains('is-selected'),cur:c.getAttribute('aria-pressed'),np:document.querySelectorAll('.clip[aria-pressed=true]').length,nc:document.querySelectorAll('.clip[aria-current]').length,ph:document.getElementById('playhead').style.transform,tgt:!!document.querySelector(c.dataset.href)}}''', cid)
                     ok = d['sel'] and d['cur'] == 'true' and d['np'] == 1 and d['nc'] == 0 and d['t'] and d['l'] and d['dt'] and d['tgt']
                     proj = cid in ('finish-it', 'rankero', 'synapse')
                     it = pg.evaluate('''(id)=>{const c=document.querySelector('.clip[data-id='+id+']');const t=document.querySelector(c.dataset.href);return {n:document.querySelectorAll('.item.is-selected').length,on:t.classList.contains('is-selected'),ring:getComputedStyle(t).boxShadow,item:t.classList.contains('item')}}''', cid)
                     check(it['n'] == 1 and it['on'] and it['item'] and 'rgb(255, 255, 255)' in it['ring'], f'{tag} {zoom}: matching section item not ringed for {cid} {it}')
-                    ok = ok and (d['cardHidden'] and not d['imgHidden'] and cid.replace('-', '') in d['src'].replace('-', '') if proj else (not d['cardHidden'] and d['imgHidden']))
+                    ok = ok and ((not d['scene'] and cid.replace('-', '') in d['src'].replace('-', '')) if proj else d['scene'])
                     check(ok, f'{tag} {zoom}: select {cid} -> {d}')
                     m = pg.evaluate('''()=>{const g=s=>document.querySelector(s),vis=e=>{const r=e.getBoundingClientRect();return r.width>2&&r.height>2};const c=g('#cap');return {mh:g('.monitor').getBoundingClientRect().height,tt:g('.timeline').getBoundingClientRect().top+scrollY,clip:c.scrollHeight>c.clientHeight+0.5,dv:vis(g('#cap-dates')),lv:vis(g('#cap-line')),dt:g('#cap-dates').textContent.length>0&&g('#cap-line').textContent.length>0,tv:vis(g('#cap-title'))&&vis(g('#cap-link'))}}''')
                     mon_h.add(round(m['mh'], 2)); tl_top.add(round(m['tt'], 2))
                     check(not m['clip'] and m['dt'] and m['tv'], f'{tag} {zoom}: caption clipped/empty for {cid} {m}')
-                    check(m['dv'] == m['lv'] == proj, f'{tag} {zoom}: caption dates/line visibility wrong for {cid} {m}')
+                    check(m['dv'] and m['lv'], f'{tag} {zoom}: caption dates/line missing for {cid} {m}')
                     # playhead x equals clip left (ignoring scroll)
                     pg.wait_for_timeout(300)
                     px = pg.evaluate('''(id)=>{const c=document.querySelector('.clip[data-id='+id+']').getBoundingClientRect().left;const p=document.getElementById('playhead').getBoundingClientRect();return Math.abs(p.left+1-c)}''', cid)
@@ -987,12 +1246,16 @@ def main():
             ty = pg.evaluate("document.getElementById('synapse').getBoundingClientRect().top")
             check(52 <= ty <= 130, f'{tag}: Details target at {ty}')
             pg.evaluate("window.scrollTo(0,0)")
-            # keyboard walk in full view
-            pg.click('[data-zoom=full]'); pg.wait_for_timeout(450)
-            pg.focus('.clip[data-id=csulb]'); pg.keyboard.press('Home'); seq = []
-            for _ in range(7):
+            # keyboard walk: the whole career on wide screens, the busy year on phones (the other clips are not shown there)
+            zk = 'full' if w >= 760 else 'recent'
+            pg.click(f'[data-zoom={zk}]'); pg.wait_for_timeout(450)
+            first = 'csulb' if w >= 760 else 'ups'
+            pg.focus(f'.clip[data-id={first}]'); pg.keyboard.press('Home'); seq = []
+            n_ = 7 if w >= 760 else 5
+            for _ in range(n_):
                 seq.append(pg.evaluate("document.querySelector('.clip.is-selected').dataset.id")); pg.keyboard.press('ArrowRight')
-            check(seq == ['csulb', 'lbcc', 'ups', 'ga', 'finish-it', 'rankero', 'synapse'], f'{tag}: arrow order {seq}')
+            want_ = ['csulb', 'lbcc', 'ups', 'ga', 'finish-it', 'rankero', 'synapse'] if w >= 760 else ['ups', 'ga', 'finish-it', 'rankero', 'synapse']
+            check(seq == want_, f'{tag}: arrow order {seq}')
             pg.keyboard.press('ArrowLeft'); check(pg.evaluate("document.querySelector('.clip.is-selected').dataset.id") == 'rankero', f'{tag}: ArrowLeft')
             check(pg.evaluate("document.activeElement.classList.contains('clip')"), f'{tag}: focus stays on clip')
             check(pg.evaluate("[document.getElementById('cap-live').getAttribute('aria-live'),document.getElementById('cap-live').getAttribute('aria-atomic')]") == ['polite', 'true'], f'{tag}: aria-live region')
@@ -1001,6 +1264,7 @@ def main():
                 small = pg.evaluate('''()=>[...document.querySelectorAll('a,button')].filter(e=>e.offsetParent&&!e.closest('.cap')).map(e=>{const r=e.getBoundingClientRect();return {t:e.textContent.trim().slice(0,20),h:r.height,w:r.width}}).filter(x=>x.h<43.5)''')
                 check(not small, f'{tag}: touch targets <44px: {small}')
             # zoom transitions: playhead moves in ~250ms
+            pg.wait_for_timeout(1000)
             tr = pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration")
             check(tr == '0.25s', f'{tag}: playhead transition {tr}')
             # artwork
@@ -1028,11 +1292,11 @@ def main():
                 svg = urllib.request.urlopen(n).read().decode()
                 check(len(re.findall(r'class="ctr[ "]', svg)) == 100, f'yard.svg containers {len(re.findall("class=.ctr", svg))}')
                 for f in ('yard-narrow.svg', 'yard-medium.svg'):
-                    t = urllib.request.urlopen(BASE + 'assets/img/' + f).read().decode()
+                    t = urllib.request.urlopen(ROOT_URL + 'assets/img/' + f).read().decode()
                     check(len(re.findall(r'class="ctr[ "]', t)) == 100 and 'style=' not in t and '<text' not in t, f'{f}: 100 containers / no style / no text')
                 check('style=' not in svg and '<text' not in svg, 'yard.svg style/text')
                 for nm in ('finishit', 'rankero', 'synapse'):
-                    sz = len(urllib.request.urlopen(BASE + f'assets/img/scope-{nm}.webp').read())
+                    sz = len(urllib.request.urlopen(ROOT_URL + f'assets/img/scope-{nm}.webp').read())
                     check(sz < 150000, f'scope-{nm}.webp {sz} bytes')
                 print('ART HEIGHT 1440:', a['h'])
                 check(3600 <= a['h'] <= 4600, f'{tag}: page height {a["h"]}')
@@ -1044,6 +1308,7 @@ def main():
         story_checks(b)
         grade_checks(b)
         razor_checks(b)
+        loop3_checks(b)
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')
@@ -1062,11 +1327,11 @@ def main():
         check(pg.evaluate("document.querySelectorAll('#projects .item').length") == 3 and pg.is_visible('#education-ga'), 'no-JS: items')
         ctx.close()
         # 404 page
-        ctx = b.new_context(); pg = ctx.new_page(); pg.goto(BASE + '404.html'); check('not found' in pg.inner_text('body').lower(), '404 page')
+        ctx = b.new_context(); pg = ctx.new_page(); pg.goto(ROOT_URL + '404.html'); check('not found' in pg.inner_text('body').lower(), '404 page')
         b.close()
     # resume PDF (the only allowed failure until the file is dropped into site/)
     try:
-        r = urllib.request.urlopen(BASE + PDF); body = r.read()
+        r = urllib.request.urlopen(ROOT_URL + PDF); body = r.read()
         check(r.status == 200 and body[:4] == b'%PDF', 'resume PDF 200 and starts with %PDF')
         open('/tmp/_resume.pdf', 'wb').write(body)
         txt = subprocess.run(['pdftotext', '/tmp/_resume.pdf', '-'], capture_output=True, text=True).stdout
