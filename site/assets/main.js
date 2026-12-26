@@ -4,10 +4,17 @@
 
   var DAY = 86400000;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var YEAR = 365.25 * DAY;
   var ZOOMS = {
-    full: { start: Date.UTC(2013, 0, 1), end: Date.UTC(2027, 3, 1), minWidth: 1100, phone: 1100 },
-    recent: { start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 2, 1), minWidth: 1000, phone: 820 }
+    full: { start: Date.UTC(2013, 0, 1), end: Date.UTC(2027, 3, 1) },
+    recent: { start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 2, 1) }
   };
+  var Z_MANUAL = 3.6;                         // a zoom button is quicker than the film's own easing
+  var Z_RATE = 2.2;                           // the timeline's range moves at most this fast (1 = the whole zoom per second)
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function sm(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+  function eio(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
 
   function parse(s) {
     if (s === 'now') { var n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); }
@@ -29,133 +36,189 @@
     clips.forEach(function (c) { c._s = parse(c.dataset.start); c._e = parse(c.dataset.end); });
     var order = clips.slice().sort(function (a, b) { return a._s - b._s; });
     var tracks = Array.prototype.slice.call(inner.querySelectorAll('.track'));
+    tracks.forEach(function (tr) { tr._clips = Array.prototype.slice.call(tr.querySelectorAll('.clip')); });
     var zoomBtns = Array.prototype.slice.call(document.querySelectorAll('.zoom button'));
 
     var img = document.getElementById('mon-img');
     var card = document.getElementById('mon-card');
     var monitor = document.getElementById('monitor');
     var el = function (id) { return document.getElementById(id); };
-    var colors = { projects: 'var(--c-projects)', experience: 'var(--c-experience)', education: 'var(--c-education)' };
+    var colors = { projects: 'projects', experience: 'experience', education: 'education' };
 
-    var zoomKey = 'full';
+    var zoomKey = 'full', manual = false, zc = 0, tlRaf = 0, tlLast = 0;   // zoomKey: the visitor's range; manual: it beats the film until the next play; zc: the range now (0 = 2013-now, 1 = 2025-26)
     var F = window.Film, headDate = 0;
     var st = { t: 0, playing: false, dir: 1, speed: 1, mode: 'still', ended: false, last: 0, raf: 0, touched: false, step: 0, timer: 0, drag: false, ann: {}, cap: null, fr: { n: 0, sum: 0, max: 0 } };
     var selected = document.querySelector('.clip.is-selected') || clips[0];
-    var plotW = 0, labelW = 0, view = { start: 0, span: 1 };
+    var plotW = 0, labelW = 0, laneH = 0, view = { start: 0, span: 1, end: 1 };
 
+    function laneHeight() { return phoneMQ.matches ? 44 : 40; }
+
+    /* ---- the timeline range. Everything here is a function of the range (start and span); the range is a function of film time. ----
+       Ticks, grid lines and clips are created once and only transformed afterwards; the only reads happen in measure(). */
+    var ticks = [], grid = el('tl-grid'), reserve = false, FULL = viewOf0();
+    function viewOf0() { return { start: ZOOMS.full.start, end: ZOOMS.full.end, span: ZOOMS.full.end - ZOOMS.full.start }; }
+    function addTick(t, label, kind, lv) {
+      var a = document.createElement('div'), g = document.createElement('div');
+      a.className = 'tick'; a.textContent = label; a.style.display = 'none';
+      g.className = 'gridline'; g.setAttribute('aria-hidden', 'true'); g.style.display = 'none';
+      ruler.appendChild(a); grid.appendChild(g);
+      ticks.push({ t: t, k: kind, lv: lv, a: a, g: g, on: false, x: 0 });
+    }
+    function buildTicks() {
+      for (var y = 2013; y <= 2026; y++) addTick(Date.UTC(y, 0, 1), String(y), 'y');
+      for (var m = 0; m < 24; m++) {
+        var d = new Date(Date.UTC(2025, m, 1)), lbl = MONTHS[d.getUTCMonth()];
+        if (m === 3 || d.getUTCMonth() === 0) lbl += ' ' + d.getUTCFullYear();
+        addTick(d.getTime(), lbl, 'm', d.getUTCMonth() % 3 ? 2 : 1);
+      }
+    }
     function textW(n) {
       var r = document.createRange();
       r.selectNodeContents(n);
       return r.getBoundingClientRect().width;
     }
-    function laneHeight() { return phoneMQ.matches ? 44 : 40; }
-
-    function layout() {
-      var z = ZOOMS[zoomKey];
+    function measure() {
       var avail = scroller.clientWidth;
       var rs = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
-      var total = Math.max(avail, (phoneMQ.matches ? z.phone : z.minWidth) * Math.max(1, rs));
+      var total = Math.max(avail, 1100 * Math.max(1, rs));
       inner.style.width = total + 'px';
       labelW = inner.querySelector('.tl-label').getBoundingClientRect().width;
       plotW = total - labelW;
-      var span = z.end - z.start;
-      view.start = z.start; view.span = span;
-      var px = function (t) { return (t - z.start) / span * plotW; };
-      var gap = phoneMQ.matches ? 2 : 4, padY = phoneMQ.matches ? 2 : 6;
-
-      // ruler and grid
-      ruler.textContent = '';
-      Array.prototype.forEach.call(inner.querySelectorAll('.gridline'), function (g) { g.remove(); });
-      var ticks = [];
-      if (zoomKey === 'full') {
-        for (var y = 2013; y <= 2026; y++) ticks.push({ t: Date.UTC(y, 0, 1), label: String(y) });
-      } else {
-        for (var m = 0; m < 12; m++) {
-          var d = new Date(Date.UTC(2025, 3 + m, 1));
-          if (d.getTime() >= z.end) break;
-          var lbl = MONTHS[d.getUTCMonth()];
-          if (m === 0 || d.getUTCMonth() === 0) lbl += ' ' + d.getUTCFullYear();
-          ticks.push({ t: d.getTime(), label: lbl });
-        }
-      }
-      ticks.forEach(function (tk) {
-        var x = px(tk.t);
-        var t = document.createElement('div');
-        t.className = 'tick';
-        t.style.left = x + 'px';
-        t._x = x;
-        t.textContent = tk.label;
-        ruler.appendChild(t);
+      var maxH = 0;
+      clips.forEach(function (c) {
+        c.style.display = ''; c.style.width = 'auto'; c.style.height = 'auto'; c.style.paddingLeft = '';
+        maxH = Math.max(maxH, Math.ceil(c.offsetHeight));
+        c._tw = Math.ceil(Math.max(textW(c.firstChild), textW(c.lastChild)));      // natural width from the text itself
+        c._bw = c.offsetWidth - c.clientWidth; c._vis = true; c._cut = null; c._y = null;
       });
-      tracks.forEach(function (tr) {
-        var plot = tr.querySelector('.tl-plot');
-        ticks.forEach(function (tk) {
-          var g = document.createElement('div');
-          g.className = 'gridline';
-          g.setAttribute('aria-hidden', 'true');
-          g.style.left = px(tk.t) + 'px';
-          plot.insertBefore(g, plot.firstChild);
-        });
-      });
-
-      // clips
-      var maxH = 0, lh = laneHeight();
-      tracks.forEach(function (tr) {
-        var items = [];
-        Array.prototype.forEach.call(tr.querySelectorAll('.clip'), function (c) {
-          var visible = c._e > z.start && c._s < z.end;
-          c.hidden = !visible;
-          c.style.display = visible ? '' : 'none';
-          if (!visible) return;
-          var x1 = Math.max(0, px(c._s));
-          var x2 = Math.min(plotW, px(c._e));
-          c.style.width = 'auto';
-          c.style.height = 'auto';
-          maxH = Math.max(maxH, Math.ceil(c.offsetHeight));
-          // natural width from the text itself (independent of the box it currently sits in)
-          var natural = Math.ceil(Math.max(textW(c.firstChild), textW(c.lastChild))) + (px(c._s) < 0 ? 14 : 10) + 10 + (c.offsetWidth - c.clientWidth) + 2;
-          var w = Math.max(x2 - x1 - 2, natural);
-          if (x1 + w > plotW) w = Math.max(plotW - x1, natural);
-          c.classList.toggle('is-cut-l', px(c._s) < 0);
-          c._x = x1; c._w = w; c._nat = natural;
-          items.push(c);
-        });
-        items.sort(function (a, b) { return a._x - b._x; });
-        tr._items = items;
-      });
-      // lane height follows the tallest clip, so larger text or text spacing never clips a label
-      lh = Math.max(lh, maxH);
-      tracks.forEach(function (tr) {
-        var items = tr._items;
-        var lanes = [];
-        items.forEach(function (c) {
-          var lane = 0;
-          while (lanes[lane] !== undefined && lanes[lane] + 2 > c._x) lane++;
-          lanes[lane] = c._x + c._w;
-          c._lane = lane;
-          c.style.left = c._x + 'px';
-          c.style.width = c._w + 'px';
-          c.style.top = (padY + lane * (lh + gap)) + 'px';
-          c.style.height = lh + 'px';
-        });
-        var n = Math.max(lanes.length, 1);
-        tr.style.height = (n * (lh + gap) - gap + padY * 2) + 'px';
-      });
-      placePlayhead(false);
-      stickyText();
-      fitCap();
-      edge();
+      laneH = Math.max(laneHeight(), maxH);                 // lane height follows the tallest clip, so larger text or text spacing never clips a label
+      tracks.forEach(function (tr) { tr._h = null; });
     }
+    function viewOf(z, o) {
+      var a = ZOOMS.full, b = ZOOMS.recent;
+      o = o || {}; o.start = lerp(a.start, b.start, z); o.end = lerp(a.end, b.end, z); o.span = o.end - o.start; return o;
+    }
+    function setView(z) { viewOf(z, view); }
+    // x and width of a clip in a given range (the label's own width is the floor)
+    function geom(c, v) {
+      var x0 = (c._s - v.start) / v.span * plotW, x1 = Math.max(0, x0), x2 = Math.min(plotW, (c._e - v.start) / v.span * plotW), cut = x0 < 0;
+      var nat = c._tw + (cut ? 14 : 10) + 10 + c._bw + 2, w = Math.max(x2 - x1 - 2, cut ? 0 : nat);   // a clip running off the left edge may shrink to its true length (its label truncates) rather than push its neighbour down
+      if (x1 + w > plotW) w = Math.max(plotW - x1, nat);
+      return { vis: c._e > v.start && c._s < v.end, x: x1, w: w, cut: cut, nat: nat };
+    }
+    // Lanes, left to right: a clip sits one lane below the lowest clip it runs into. Because a clip never skips over a neighbour's lane,
+    // moving between lanes (which is animated) can never carry a label across another label.
+    function lanesFor(list, key) {
+      var done = [];
+      list.sort(function (p, q) { return p.g.x - q.g.x; }).forEach(function (o) {
+        var lane = 0;
+        done.forEach(function (d) { if (d.g.x + d.g.w + 2 > o.g.x) lane = Math.max(lane, d.c[key] + 1); });
+        o.c[key] = lane; done.push(o);
+      });
+    }
+    // ruler, grid and clips for the current range. dt is 0 for a snap; tv is the range the zoom is heading for.
+    // A clip takes the lower of its lanes in the current and the target range, so labels never run over each other while the range moves.
+    function applyView(dt, tv) {
+      var px = function (t) { return (t - view.start) / view.span * plotW; };
+      var ppy = plotW / (view.span / YEAR), ppm = ppy / 12, ya = 1 - sm((ppy - 200) / 200);   // years fade out as months fade in: quarters first, then every month
+      ticks.forEach(function (tk) {
+        var x = px(tk.t), al = tk.k === 'y' ? ya : tk.lv === 1 ? sm((ppm - 14) / 16) : sm((ppm - 30) / 14), on = al > 0.02 && x > -1 && x < plotW;
+        tk.x = x;
+        if (on !== tk.on) { tk.a.style.display = on ? '' : 'none'; tk.g.style.display = on ? '' : 'none'; }
+        if (on) {
+          var tf = 'translate3d(' + x.toFixed(2) + 'px,0,0)';
+          tk.a.style.transform = tf; tk.g.style.transform = tf;
+          tk.a.style.opacity = al.toFixed(3); tk.g.style.opacity = al.toFixed(3);
+        }
+        tk.on = on;
+      });
+      var chase = dt ? 1 - Math.exp(-dt * 30) : 1, hchase = dt ? 1 - Math.exp(-dt * 14) : 1, moving = false;
+      var gap = phoneMQ.matches ? 2 : 4, padY = phoneMQ.matches ? 1 : 6;
+      tracks.forEach(function (tr) {
+        var now = [], then = [];
+        tr._clips.forEach(function (c) {
+          var g = geom(c, view);
+          if (g.vis !== c._vis) { c._vis = g.vis; c.style.display = g.vis ? '' : 'none'; }
+          c._tl = 0;
+          if (tv) { var h = geom(c, tv); if (h.vis) then.push({ c: c, g: h }); }
+          if (!g.vis) return;
+          if (g.cut !== c._cut) { c._cut = g.cut; c.classList.toggle('is-cut-l', g.cut); }
+          c._x = g.x; c._w = g.w; c._nat = g.nat; now.push({ c: c, g: g });
+        });
+        lanesFor(then, '_tl'); lanesFor(now, '_lane');
+        var n = 0;
+        if (reserve) {                                   // while the film plays the track keeps the height it has in the whole-career range, so the page below never moves
+          var all = [];
+          tr._clips.forEach(function (c) { var g = geom(c, FULL); if (g.vis) all.push({ c: c, g: g }); });
+          lanesFor(all, '_fl'); all.forEach(function (o) { n = Math.max(n, o.c._fl + 1); });
+        }
+        now.forEach(function (o) {
+          var c = o.c, lane = Math.max(c._lane, c._tl), ty = padY + lane * (laneH + gap);
+          n = Math.max(n, lane + 1);
+          if (c._y === null || ty > c._y) c._y = ty;                     // dropping below a neighbour is instant, rising back up is eased
+          else { var d = ty - c._y; c._y = Math.abs(d) < 0.3 ? ty : c._y + d * chase; if (c._y !== ty) moving = true; }
+          c.style.transform = 'translate3d(' + c._x.toFixed(2) + 'px,' + c._y.toFixed(2) + 'px,0)';
+          if (c._sw !== c._w) { c._sw = c._w; c.style.width = c._w.toFixed(2) + 'px'; }
+          if (c._sh !== laneH) { c._sh = laneH; c.style.height = laneH + 'px'; }
+        });
+        var th = Math.max(n, 1) * (laneH + gap) - gap + padY * 2;
+        if (tr._h === null) tr._h = th; else { var dh = th - tr._h; tr._h = Math.abs(dh) < 0.3 ? th : tr._h + dh * hchase; if (tr._h !== th) moving = true; }
+        if (tr._sh !== tr._h) { tr._sh = tr._h; tr.style.height = tr._h.toFixed(2) + 'px'; }
+      });
+      placePlayhead();
+      stickyText();
+      return moving;
+    }
+    function layout() {
+      measure();
+      tracks.forEach(function (tr) { tr._sh = null; });
+      clips.forEach(function (c) { c._sw = null; c._sh = null; });
+      setView(ease(zc)); applyView(0);
+      fitCap(); edge();
+    }
+    function ease(z) { return eio(clamp(z, 0, 1)); }
+    // where the range wants to be: steered by the film while it plays or is scrubbed, else by the visitor's zoom choice
+    function zWant() { return st.mode === 'film' && !manual && F ? F.zoomAt(st.t) : (zoomKey === 'recent' ? 1 : 0); }
+    function syncZoomBtns() {
+      var key = zWant() >= 0.5 ? 'recent' : 'full';
+      zoomBtns.forEach(function (b) { var on = b.dataset.zoom === key ? 'true' : 'false'; if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on); });
+    }
+    // one step of the range: slew toward what it wants (frozen while the visitor drags the scrubber), then position everything
+    function tlStep(dt) {
+      if (st.drag) return false;
+      var want = zWant(), d = want - zc, m = motionMQ.matches ? 9 : (st.mode === 'film' && !manual ? Z_RATE : Z_MANUAL) * dt, was = zc;
+      zc = Math.abs(d) <= m ? want : zc + (d > 0 ? m : -m);
+      var moved = zc !== was;
+      if (moved) { setView(ease(zc)); playhead.classList.add('is-zooming'); }
+      var busy = applyView(dt, viewOf(ease(want))) || zc !== want;
+      if (moved && st.mode === 'film' && scroller.scrollWidth > scroller.clientWidth) follow(0, true);   // keep the playhead where it is on screen while the range moves
+      if (!busy) playhead.classList.remove('is-zooming');
+      syncZoomBtns();
+      return busy;
+    }
+    function tlLoop(ts) {
+      tlRaf = 0;
+      if (st.playing) return;                            // the film's own frame loop steps the range
+      var dt = Math.min(0.1, Math.max(0, (ts - tlLast) / 1000)); tlLast = ts;
+      if (tlStep(dt)) tlRaf = requestAnimationFrame(tlLoop);
+    }
+    function kickView() { if (tlRaf || st.playing) return; tlLast = performance.now(); tlRaf = requestAnimationFrame(tlLoop); }
+    function snapView() { zc = zWant(); setView(ease(zc)); applyView(0); syncZoomBtns(); }
 
-    // Keep the monitor the same height for every clip: measure the caption of each clip in a
-    // hidden copy (so the live region is never touched) and reserve the tallest.
-    function captionFor(root, c) {
-      var d = c.dataset, isCard = !d.img;
+    // Captions are plain data so the film can show ones that belong to no single clip (UPS and GA together, the closing title).
+    var CAPS = {
+      end: { title: 'Joan Almonte', dates: '2013 to now', line: 'Full-stack software engineer', href: '#contact', name: 'Joan Almonte', img: true },
+      split: { title: 'UPS Supply Chain Solutions and General Assembly', dates: '', line: '', href: '#experience', name: 'UPS Supply Chain Solutions and General Assembly', img: true }
+    };
+    function capData(c) { var d = c.dataset; return { title: d.title, dates: d.dates, line: d.line, href: d.href, name: d.title, img: !!d.img }; }
+    // Keep the monitor the same height for every caption: measure each in a hidden copy (so the live region is
+    // never touched) and reserve the tallest.
+    function captionFor(root, d) {
       root.querySelector('.js-title').textContent = d.title;
       root.querySelector('.js-dates').textContent = d.dates;
       root.querySelector('.js-line').textContent = d.line;
-      root.querySelector('.js-dates').classList.toggle('vh', isCard);
-      root.querySelector('.js-line').classList.toggle('vh', isCard);
+      root.querySelector('.js-dates').classList.toggle('vh', !d.img);
+      root.querySelector('.js-line').classList.toggle('vh', !d.img);
     }
     function fitCap() {
       var cap = el('cap'), probe = cap.cloneNode(true);
@@ -170,10 +233,10 @@
       monitor.classList.remove('is-card');
       monitor.style.height = '';
       probe.style.width = cap.getBoundingClientRect().width + 'px';
-      clips.forEach(function (c) {
-        captionFor(probe, c);
+      clips.map(capData).concat([CAPS.end, CAPS.split]).forEach(function (d) {
+        captionFor(probe, d);
         var ph = Math.ceil(probe.getBoundingClientRect().height);
-        if (c.dataset.img) max = Math.max(max, ph); else maxCard = Math.max(maxCard, ph);
+        if (d.img) max = Math.max(max, ph); else maxCard = Math.max(maxCard, ph);
       });
       cap.parentNode.removeChild(probe);
       monitor.style.setProperty('--cap-min', max + 'px');
@@ -224,7 +287,7 @@
     function updateMonitor(c, footage) {
       var d = c.dataset;
       stopFootage();
-      setCaption(c);
+      setCaption(capData(c));
       if (d.img) {
         img.setAttribute('srcset', 'assets/img/' + d.img + '-800.webp 800w, assets/img/' + d.img + '-1600.webp 1600w');
         img.setAttribute('src', 'assets/img/' + d.img + '-800.webp');
@@ -238,7 +301,8 @@
         el('card-sub').textContent = d.sub || '';
         el('card-dates').textContent = d.dates;
         el('card-line').textContent = d.line;
-        card.style.setProperty('--card-color', colors[c.closest('.track').dataset.track]);
+        var tk = colors[c.closest('.track').dataset.track];
+        card.style.setProperty('--card-color', 'var(--c-' + tk + ')'); card.style.setProperty('--card-text', 'var(--c-' + tk + '-t)');
         img.hidden = true;
         card.hidden = false;
         monitor.classList.add('is-card');
@@ -292,21 +356,17 @@
       if (opts.user) showMonitor(c, !!opts.focus);
     }
 
+    // the zoom buttons are the visitor's choice: it wins over the film until the next play
     function setZoom(key) {
-      zoomKey = key;
-      zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === key ? 'true' : 'false'); });
-      scroller.scrollLeft = 0;
-      layout();
-      if (st.mode === 'film') { placePlayhead(); follow(0, true); }
-      else if (selected.style.display === 'none') {
-        var vis = order.filter(function (c) { return c.style.display !== 'none'; });
-        var best = vis[0];
+      zoomKey = key; manual = true;
+      var z = ZOOMS[key];
+      if (st.mode !== 'film' && !(selected._e > z.start && selected._s < z.end)) {
+        var vis = order.filter(function (c) { return c._e > z.start && c._s < z.end; }), best = vis[0];
         vis.forEach(function (c) { if (Math.abs(c._s - selected._s) < Math.abs(best._s - selected._s)) best = c; });
-        select(best);
-      } else {
-        placePlayhead();
-        reveal();
+        scroller.scrollLeft = 0; snapView(); select(best); return;
       }
+      if (st.mode === 'film') scroller.scrollLeft = Math.min(scroller.scrollLeft, Math.max(0, scroller.scrollWidth - scroller.clientWidth));
+      syncZoomBtns(); kickView();
     }
 
     /* ---- the film: transport, scrubber and playback. Time is st.t (seconds of film); everything on screen is derived from it. ---- */
@@ -337,11 +397,10 @@
       }
       cv.setAttribute('aria-label', txt);
     }
-    function setCaption(c) {
-      var d = c.dataset;
-      captionFor(el('cap'), c);
+    function setCaption(d) {
+      captionFor(el('cap'), d);
       el('cap-link').setAttribute('href', d.href);
-      el('cap-link-vh').textContent = ' about ' + d.title;
+      el('cap-link-vh').textContent = ' about ' + d.name;
     }
     function syncUI() {
       if (!film) return;
@@ -366,9 +425,9 @@
       var f = F.fmt(headDate);
       if (f !== lastDate) { lastDate = f; tpDate.textContent = f; }
       setActive(headDate, true);
-      var id = F.clipAt(st.t), c = id && byId[id];
-      if (c && c !== st.cap) { st.cap = c; setCaption(c); }
-      if (c && st.playing && !st.ann[id]) { st.ann[id] = 1; status.textContent = c.dataset.title + ', ' + c.dataset.dates; }
+      var id = F.capAt(st.t), d = id && (byId[id] ? capData(byId[id]) : CAPS[id]);
+      if (d && id !== st.cap) { st.cap = id; setCaption(d); }
+      if (d && st.playing && !st.ann[id]) { st.ann[id] = 1; status.textContent = d.name + (d.dates ? ', ' + d.dates : ''); }
     }
     function render() {
       if (!film || st.mode !== 'film') return;
@@ -385,14 +444,15 @@
       stopFootage();
       clips.forEach(function (x) { x.classList.remove('is-selected'); x.setAttribute('aria-pressed', 'false'); });
       Array.prototype.forEach.call(document.querySelectorAll('.item.is-selected'), function (i) { i.classList.remove('is-selected'); });
-      monitor.classList.add('is-film'); inner.classList.add('is-film'); playhead.classList.add('is-live');
+      monitor.classList.add('is-film'); inner.classList.add('is-film'); playhead.classList.add('is-live'); reserve = true;
       film.resize(); film.warm();
       syncUI();
     }
     function exitFilm() {
+      zoomKey = zWant() >= 0.5 ? 'recent' : 'full'; manual = true;     // leaving the film keeps the range where it is
       st.mode = 'still'; st.ended = false; st.act = ''; st.cap = null;
       stopLoop();
-      monitor.classList.remove('is-film'); inner.classList.remove('is-film', 'is-playing'); playhead.classList.remove('is-live');
+      monitor.classList.remove('is-film'); inner.classList.remove('is-film', 'is-playing'); playhead.classList.remove('is-live'); reserve = false; kickView();
       clips.forEach(function (c) { c.classList.remove('is-active'); });
       if (film) film.pause();
       lastDate = ''; tpDate.textContent = F.fmt(headDate);
@@ -403,6 +463,7 @@
       if (film) film.pause();
       capLive.setAttribute('aria-live', 'polite');
       inner.classList.remove('is-playing');
+      kickView();
     }
     function pause() {
       if (!film) return;
@@ -434,6 +495,7 @@
       st.t += st.dir * st.speed * dt;
       if (st.t >= F.D) { st.t = F.D; finish(); return; }
       if (st.dir < 0 && st.t <= 0) { st.t = 0; pause(); return; }
+      tlStep(dt);
       render();
       follow(dt);
       st.raf = requestAnimationFrame(loop);
@@ -445,7 +507,7 @@
     function stepPlay() {
       if (!st.playing) return;
       var s = F.STEPS[st.step];
-      st.t = s.t; render(); ensureVisible(true);
+      st.t = s.t; render(); snapView(); ensureVisible(true);
       if (st.step >= F.STEPS.length - 1) { finish(); return; }
       st.timer = setTimeout(function () { st.step++; stepPlay(); }, 2000);
     }
@@ -455,7 +517,7 @@
       if (st.mode === 'film' && st.playing) return;
       if (again) { st.t = 0; st.ann = {}; st.ended = false; st.touched = true; }
       enterFilm();
-      if (zoomKey !== 'full' && F.timeToDate(st.t) < view.start) setZoom('full');
+      manual = false;                                    // the film steers the range again
       st.ended = false; st.playing = true; st.last = performance.now(); st.speed = st.speed || 1;
       capLive.setAttribute('aria-live', 'off'); inner.classList.add('is-playing');
       cv.setAttribute('aria-label', 'Program monitor, playing the timeline');
@@ -489,7 +551,7 @@
       seek(F.dateToTime(dateAt(e.clientX)), true);
     });
     scrub.addEventListener('pointermove', function (e) { if (st.drag) seek(F.dateToTime(dateAt(e.clientX)), true); });
-    function drop() { if (!st.drag) return; st.drag = false; capLive.setAttribute('aria-live', 'polite'); setCanvasLabel(); syncAria(); }
+    function drop() { if (!st.drag) return; st.drag = false; capLive.setAttribute('aria-live', 'polite'); setCanvasLabel(); syncAria(); kickView(); }   // the range settles on release
     scrub.addEventListener('pointerup', drop);
     scrub.addEventListener('pointercancel', drop);
     scrub.addEventListener('lostpointercapture', drop);
@@ -525,7 +587,7 @@
       if (k === 'k') { pause(); return; }
       if (motionMQ.matches) {
         if (k === 'l') play();
-        else { st.step = Math.max(0, st.step - (st.playing ? 2 : 1)); pause(); enterFilm(); st.t = F.STEPS[st.step].t; render(); syncAria(); setCanvasLabel(); }
+        else { st.step = Math.max(0, st.step - (st.playing ? 2 : 1)); pause(); enterFilm(); st.t = F.STEPS[st.step].t; render(); snapView(); syncAria(); setCanvasLabel(); }
         return;
       }
       var dir = k === 'l' ? 1 : -1;
@@ -597,10 +659,11 @@
       new ResizeObserver(function () { if (film.resize() && st.mode === 'film') render(); }).observe(el('monitor').querySelector('.frame'));
       motionMQ.addEventListener && motionMQ.addEventListener('change', function () { if (st.playing) { pause(); } });
       window.__tl = {
-        seek: function (t) { seek(t); }, play: function () { play(); }, pause: pause, D: F.D,
-        get: function () { return { t: st.t, mode: st.mode, playing: st.playing, ended: st.ended, speed: st.speed, dir: st.dir, zoom: zoomKey, fr: st.fr }; }
+        panes: function () { return film.dbg; }, seek: function (t) { seek(t); }, play: function () { play(); }, pause: pause, D: F.D,
+        get: function () { return { t: st.t, mode: st.mode, playing: st.playing, ended: st.ended, speed: st.speed, dir: st.dir, zoom: zWant() >= 0.5 ? 'recent' : 'full', z: ease(zc), span: view.span, fr: st.fr }; }
       };
     }
+    if (window.Theme) window.Theme.on(function () { if (film && st.mode === 'film' && !st.playing) render(); });
     function stopFootagePlayback() { Object.keys(vids).forEach(function (k) { if (!vids[k].paused) vids[k].pause(); }); syncVt(); }
 
     clips.forEach(function (c) {
@@ -629,9 +692,7 @@
     function stickyText() {
       var sl = scroller.scrollLeft;
       // ruler text that would sit partly under the sticky label column is hidden instead of cut
-      Array.prototype.forEach.call(ruler.children, function (t) {
-        t.classList.toggle('is-covered', labelW + t._x + 7 < sl + labelW + 2);
-      });
+      ticks.forEach(function (tk) { tk.a.classList.toggle('is-covered', tk.on && tk.x + 7 < sl + 2); });
       clips.forEach(function (c) {
         if (c.style.display === 'none') return;
         var hidden = Math.max(0, Math.min(sl - c._x, c._w - c._nat));
@@ -659,9 +720,9 @@
     }
 
     var def = (document.documentElement.dataset.defaultZoom) || (phoneMQ.matches ? 'recent' : 'full');
-    zoomKey = def;
-    zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === zoomKey ? 'true' : 'false'); });
-    layout();
+    zoomKey = def; zc = def === 'recent' ? 1 : 0;
+    buildTicks();
+    layout(); syncZoomBtns();
     reveal();
     markItem(selected);
     updateMonitor(selected);

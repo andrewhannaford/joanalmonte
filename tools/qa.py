@@ -77,6 +77,7 @@ def relayout(pg):
 # text that is cut off by an overflow:hidden box, outside the artwork and the two scrollers that are meant to scroll
 CLIP_JS = '''()=>{const bad=[];for(const e of document.querySelectorAll('body *')){
   if(e.closest('.art,.shot,.tl-scroll,svg,.vh,.skip')&&!e.closest('.clip'))continue;
+  if(e.clientWidth<=2&&e.clientHeight<=2)continue;
   const cs=getComputedStyle(e);if(cs.display==='none')continue;
   if(!/hidden|clip/.test(cs.overflowX+cs.overflowY))continue;
   if(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)bad.push((e.className||e.tagName)+':'+e.textContent.trim().slice(0,24)+' '+e.scrollWidth+'x'+e.scrollHeight+'>'+e.clientWidth+'x'+e.clientHeight);}
@@ -242,7 +243,7 @@ def extra_checks(b):
     # prefers-contrast
     ctx, pg = fresh(b, 1440, 900, contrast='more')
     cm = pg.evaluate("[getComputedStyle(document.querySelector('.where')).color,getComputedStyle(document.documentElement).getPropertyValue('--line').trim()]")
-    check(cm == ['rgb(226, 226, 224)', '#8d8d91'], f'prefers-contrast {cm}')
+    check(contrast(rgb(cm[0]), [28, 28, 29]) >= 10 and cm[1] != '#333335', f'prefers-contrast {cm}')
     pg.screenshot(path='/tmp/joan/out4/contrast-more.png')
     ctx.close()
     # print
@@ -436,7 +437,7 @@ def film_checks(b):
         for ext in ('webm', 'mp4'):
             n = os.path.getsize(os.path.join(SITE, f'assets/video/{nm}.{ext}')); check(n < 900 * 1024, f'film: {nm}.{ext} {n} bytes')
         check(os.path.exists(os.path.join(SITE, f'assets/video/{nm}-poster.webp')), f'film: poster {nm}')
-    js = sum(os.path.getsize(os.path.join(SITE, 'assets', f)) for f in ('main.js', 'film.js')); print('JS BYTES', js)
+    js = sum(os.path.getsize(os.path.join(SITE, 'assets', f)) for f in ('main.js', 'film.js', 'theme.js', 'color.js', 'razor.js')); print('JS BYTES', js)
     # play advances and pauses
     pg.click('#mon-play'); pg.wait_for_timeout(900)
     a = g(); check(a['playing'] and a['mode'] == 'film' and 0.5 < a['t'] < 2, f'film: play did not advance {a}')
@@ -554,6 +555,294 @@ def film_checks(b):
         check(not res, f'axe idle with film UI: {res}'); print(f'AXE idle (film UI): {len(res)} violations'); ctx.close()
 
 
+
+# ---- colour grading, the razor, the story-driven timeline ----
+CANVAS_LUM = """()=>{const c=document.getElementById('film'),t=document.createElement('canvas');t.width=32;t.height=20;const x=t.getContext('2d');x.drawImage(c,0,0,32,20);
+  const d=x.getImageData(0,0,32,20).data;let s=0;for(let i=0;i<d.length;i+=4)s+=.2126*d[i]+.7152*d[i+1]+.0722*d[i+2];return s/(d.length/4)/255}"""
+AX_CC = '()=>axe.run(document,{runOnly:{type:"rule",values:["color-contrast"]}}).then(r=>r.violations.map(v=>v.id+": "+v.nodes.slice(0,4).map(n=>n.target.join(" ")+" "+((n.any[0]&&n.any[0].message)||"")).join(" | ")))'
+LOOKS = ['neutral', 'tungsten', 'daynight', 'bleach', 'daylight']
+EXTREMES = [0, 45, 90, 135, 180, 225, 270, 315]
+SET = "(a)=>{Theme.set({look:a[0],h:a[1],s:a[2]},{instant:true})}"
+GRADE_INFO = """()=>{const bg=e=>getComputedStyle(e).backgroundColor,q=s=>[...document.querySelectorAll(s)];
+  return {bgs:[...new Set([bg(document.body),bg(document.querySelector('.topbar')),...q('.sec').map(bg),bg(document.querySelector('.foot')),bg(document.querySelector('.tl-scroll'))])],
+  meta:document.querySelector('meta[name=theme-color]').content,look:document.documentElement.dataset.look,
+  yards:q('.art-yard picture').map(p=>[p.className,getComputedStyle(p).display]),
+  struct:['body','.topbar','.monitor','.frame','.tl-scroll','.sec','.foot','.item-body','.cap'].map(s=>[s,bg(document.querySelector(s))])}}"""
+
+
+def to_hex(c):
+    return '#%02x%02x%02x' % tuple(int(float(x)) for x in re.findall(r'[\d.]+', c)[:3])
+
+
+def grade_checks(b):
+    html = open(os.path.join(SITE, 'index.html')).read()
+    head = html[:html.index('</head>')]
+    check(re.search(r'<script src="assets/theme\.js"></script>', head) is not None, 'grade: theme.js is not a blocking script in <head>')
+    ctx, pg = fresh(b, 1440, 900)
+    errs = []
+    pg.on('console', lambda m: errs.append(m.text) if m.type in ('error', 'warning') else None)
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    if AXE: pg.evaluate(open(AXE).read())
+    # every look, then eight wheel extremes on Neutral and on Daylight: palette pairs, uniform page, theme-color, axe colour contrast
+    states = [(k, 0, 0) for k in LOOKS] + [('neutral', h, 1) for h in EXTREMES] + [('daylight', h, 1) for h in EXTREMES]
+    rows = []
+    for (k, h, sv) in states:
+        pg.evaluate(SET, [k, h, sv]); pg.wait_for_timeout(120)
+        tag = f'{k} h{h} s{sv}'
+        aud = pg.evaluate("Theme.audit()")
+        bad = [a for a in aud if a[1] < a[2]]
+        rows.append((tag, round(min(a[1] for a in aud), 2)))
+        check(not bad, f'grade {tag}: palette pairs under 4.5:1 {bad}')
+        info = pg.evaluate(GRADE_INFO)
+        check(len(info['bgs']) == 1, f'grade {tag}: page background not uniform {info["bgs"]}')
+        check(info['look'] == k, f'grade {tag}: data-look {info["look"]}')
+        check(info['meta'].lower() == to_hex(info['bgs'][0]), f'grade {tag}: theme-color {info["meta"]} != {to_hex(info["bgs"][0])}')
+        if k == 'daylight':
+            dark = [s_ for s_ in info['struct'] if s_[1] != 'rgba(0, 0, 0, 0)' and lum(rgb(s_[1])) < 0.5]
+            check(not dark, f'daylight {tag}: dark areas {dark}')
+            check(dict(info['yards']) == {'y-d': 'none', 'y-l': 'block'}, f'daylight: yard variant {info["yards"]}')
+        else:
+            check(dict(info['yards']) == {'y-d': 'block', 'y-l': 'none'}, f'{k}: yard variant {info["yards"]}')
+            if k == 'neutral' and h == 0 and sv == 0:
+                check(info['bgs'][0] == 'rgb(28, 28, 29)', 'neutral look changed the original background')
+        if AXE:
+            res = pg.evaluate(AX_CC)
+            check(not res, f'axe color-contrast {tag}: {res}')
+    print('GRADE lowest text contrast per state:', rows)
+    # the same palette reaches the canvas film: Daylight frames are light everywhere
+    pg.evaluate(SET, ['daylight', 0, 0]); pg.click('#mon-play'); pg.wait_for_timeout(200); pg.evaluate('__tl.pause()')
+    lums = {}
+    for t in (0.5, 3.4, 7.6, 12.0, 14.6, 18.6):
+        pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(500); pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(200); lums[t] = round(pg.evaluate(CANVAS_LUM), 2)
+    check(all(v > 0.5 for v in lums.values()), f'daylight film frames too dark {lums}')
+    pg.evaluate(SET, ['neutral', 0, 0]); pg.wait_for_timeout(100); pg.evaluate('__tl.seek(7.6)'); pg.wait_for_timeout(300)
+    check(pg.evaluate(CANVAS_LUM) < 0.25, 'neutral film frame not dark')
+    check(not errs, f'grade: console errors {errs}')
+    # persistence
+    pg.evaluate(SET, ['tungsten', 210, 0.6]); pg.wait_for_timeout(100)
+    pg.reload(); pg.wait_for_timeout(500)
+    g = pg.evaluate("[Theme.get(),document.documentElement.dataset.look,getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()]")
+    check(g[0]['look'] == 'tungsten' and abs(g[0]['h'] - 210) < 1 and abs(g[0]['s'] - 0.6) < 0.01 and g[1] == 'tungsten' and g[2] != '#1c1c1d', f'grade: not persisted {g}')
+    pg.evaluate('Theme.reset()'); pg.wait_for_timeout(400)
+    check(pg.evaluate("[localStorage.getItem('joan-grade'),getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()]") == ['neutral,0,0.00', '#1c1c1d'], 'grade: Reset did not return to Neutral')
+    ctx.close()
+    # blocked storage never breaks the page
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.add_init_script("Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked')}})")
+    pg = ctx.new_page(); e2 = []; pg.on('pageerror', lambda e: e2.append(str(e))); pg.goto(BASE); pg.wait_for_timeout(500)
+    pg.evaluate(SET, ['daylight', 0, 0]); pg.click('#color-btn'); pg.wait_for_timeout(200)
+    check(not e2 and pg.evaluate("document.documentElement.dataset.look") == 'daylight', f'grade: blocked storage {e2}')
+    ctx.close()
+    # animation: a short blend normally, none in reduced motion
+    ctx, pg = fresh(b, 1440, 900)
+    pg.evaluate("Theme.set({look:'daylight'})")
+    mids = []
+    for _ in range(6):
+        pg.wait_for_timeout(45); mids.append(lum(rgb(pg.evaluate("getComputedStyle(document.body).backgroundColor"))))
+    pg.wait_for_timeout(400); fin = lum(rgb(pg.evaluate("getComputedStyle(document.body).backgroundColor")))
+    check(any(0.02 < m < fin - 0.05 for m in mids) and fin > 0.8, f'grade: no blend between looks {mids} {fin}')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(500)
+    pg.evaluate("Theme.set({look:'daylight'})")
+    check(lum(rgb(pg.evaluate("getComputedStyle(document.body).backgroundColor"))) > 0.8, 'grade: reduced motion still animates')
+    ctx.close()
+    # the panel: disclosure, focus, Esc, radios, wheel, sliders, Reset, double-click
+    for (w, h, touch) in ((1440, 900, False), (390, 844, True)):
+        tag = f'panel {w}'
+        ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=touch, is_mobile=touch); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(600)
+        bt = pg.evaluate("(()=>{const e=document.getElementById('color-btn'),r=e.getBoundingClientRect(),t=document.querySelector('.topbar').getBoundingClientRect();return {r:[r.width,r.height],name:e.textContent.trim(),exp:e.getAttribute('aria-expanded'),ctl:e.getAttribute('aria-controls'),inbar:r.top>=t.top&&r.bottom<=t.bottom+0.5&&r.right<=innerWidth,bar:t.height}})()")
+        check(bt['r'][0] >= 44 and bt['r'][1] >= 44 and bt['name'] == 'Color' and bt['exp'] == 'false' and bt['ctl'] == 'color-panel' and bt['inbar'], f'{tag}: button {bt}')
+        pg.click('#color-btn'); pg.wait_for_timeout(350)
+        o = pg.evaluate("""()=>{const p=document.getElementById('color-panel'),r=p.getBoundingClientRect();return {hid:p.hidden,exp:document.getElementById('color-btn').getAttribute('aria-expanded'),inside:p.contains(document.activeElement),
+          r:[r.left,r.top,r.right,r.bottom],vw:innerWidth,vh:innerHeight,pos:getComputedStyle(p).position,radios:p.querySelectorAll('input[type=radio]').length,checked:p.querySelector('input:checked').value,
+          grp:p.querySelector('[role=radiogroup]').getAttribute('aria-labelledby'),labs:[...p.querySelectorAll('.look')].map(l=>l.textContent.trim()),ranges:[...p.querySelectorAll('input[type=range]')].map(i=>[i.min,i.max,i.closest('label').textContent.trim()])}}""")
+        check(not o['hid'] and o['exp'] == 'true' and o['inside'] and o['radios'] == 5 and o['checked'] == 'neutral' and o['grp'] == 'cp-look', f'{tag}: open state {o}')
+        check(o['labs'] == ['Neutral', 'Tungsten', 'Day for night', 'Bleach bypass', 'Daylight'] and o['ranges'] == [['0', '359', 'Hue'], ['0', '100', 'Strength']], f'{tag}: contents {o["labs"]} {o["ranges"]}')
+        check(o['r'][0] >= -0.5 and o['r'][2] <= o['vw'] + 0.5 and o['r'][1] >= -0.5 and o['r'][3] <= o['vh'] + 0.5, f'{tag}: panel outside the viewport {o["r"]}')
+        if w < 760: check(o['pos'] == 'fixed' and abs(o['r'][3] - o['vh']) < 1 and abs(o['r'][2] - o['r'][0] - o['vw']) < 1, f'{tag}: not a bottom sheet {o}')
+        pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(350)
+        check(pg.evaluate("Theme.get().look") == 'tungsten' and pg.evaluate("document.querySelector('input[name=look]:checked').value") == 'tungsten', f'{tag}: arrow key does not change look')
+        wb = pg.locator('#cp-wheel').bounding_box(); cx, cy, rad = wb['x'] + wb['width'] / 2, wb['y'] + wb['height'] / 2, wb['width'] / 2
+        if touch:
+            pg.evaluate("""(a)=>{const w=document.getElementById('cp-wheel'),ev=(t,x,y)=>w.dispatchEvent(new PointerEvent(t,{pointerType:'touch',pointerId:3,button:0,bubbles:true,clientX:x,clientY:y}));ev('pointerdown',a[0],a[1]);ev('pointermove',a[0]+2,a[1]+2);ev('pointerup',a[0]+2,a[1]+2)}""", [cx + rad * 0.7, cy])
+        else:
+            pg.mouse.move(cx + rad * 0.7, cy); pg.mouse.down(); pg.mouse.move(cx + rad * 0.72, cy + 3, steps=3); pg.mouse.up()
+        g = pg.evaluate("[Theme.get(),+document.getElementById('cp-hue').value,+document.getElementById('cp-str').value]")
+        check(abs(g[0]['h'] - 90) < 12 and 0.55 < g[0]['s'] < 0.85 and abs(g[1] - g[0]['h']) <= 1 and abs(g[2] - g[0]['s'] * 100) <= 1, f'{tag}: wheel drag {g}')
+        check(pg.evaluate("document.getElementById('cp-hue').getAttribute('aria-valuetext')").endswith('degrees'), f'{tag}: hue valuetext')
+        aud = pg.evaluate("Theme.audit()"); check(all(a[1] >= a[2] for a in aud), f'{tag}: contrast after wheel {aud}')
+        pg.focus('#cp-hue'); pg.keyboard.press('ArrowRight'); pg.keyboard.press('ArrowRight')
+        check(pg.evaluate("Theme.get().h") > g[0]['h'] + 1, f'{tag}: hue slider keys')
+        pg.focus('#cp-str'); pg.keyboard.press('End'); check(pg.evaluate("Theme.get().s") == 1, f'{tag}: strength slider End')
+        pg.evaluate("document.getElementById('cp-wheel').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))"); pg.wait_for_timeout(350)
+        check(pg.evaluate("[Theme.get().look,Theme.get().s]") == ['neutral', 0], f'{tag}: double-click does not reset')
+        pg.evaluate("Theme.set({look:'bleach',h:120,s:.5})"); pg.click('#cp-reset'); pg.wait_for_timeout(350)
+        check(pg.evaluate("[Theme.get().look,Theme.get().s,document.querySelector('input[name=look]:checked').value]") == ['neutral', 0, 'neutral'], f'{tag}: Reset button')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+        check(pg.evaluate("[document.getElementById('color-panel').hidden,document.activeElement.id,document.getElementById('color-btn').getAttribute('aria-expanded')]") == [True, 'color-btn', 'false'], f'{tag}: Escape')
+        pg.click('#color-btn'); pg.click('#cp-done'); check(pg.evaluate("[document.getElementById('color-panel').hidden,document.activeElement.id]") == [True, 'color-btn'], f'{tag}: Done')
+        pg.click('#color-btn'); pg.wait_for_timeout(300)
+        pg.screenshot(path=f'/tmp/joan/l2/qa_panel_{w}.png')
+        ctx.close()
+    ctx = b.new_context(viewport={'width': 390, 'height': 664}, has_touch=True, is_mobile=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+    combo = pg.evaluate("document.querySelector('.tl-scroll').getBoundingClientRect().bottom-document.querySelector('#monitor').getBoundingClientRect().top+document.querySelector('.topbar').getBoundingClientRect().height")
+    check(combo <= 664, f'grade phone: nav+monitor+timeline {combo:.0f} > 664')
+    ctx.close()
+
+
+def razor_checks(b):
+    for (w, h) in ((1440, 900), (390, 844)):
+        ctx = b.new_context(viewport={'width': w, 'height': h}); pg = ctx.new_page(); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e))); pg.goto(BASE); pg.wait_for_timeout(700)
+        tag = f'razor {w}'
+        bb = pg.locator('#name').bounding_box(); y = bb['y'] + bb['height'] * 0.5
+        txt = pg.evaluate("(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('name'));const q=r.getBoundingClientRect();return [q.left,q.right]})()")
+        x1 = txt[0] + (txt[1] - txt[0]) * 0.45
+        before = pg.evaluate("[...document.querySelectorAll('.role,.lede,.actions,#name')].map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height]})")
+        pg.mouse.move(x1 - 8, y); pg.mouse.move(x1, y); pg.wait_for_timeout(200)
+        hv = pg.evaluate("(()=>{const l=document.querySelector('.rz-line'),r=l.getBoundingClientRect();return {op:getComputedStyle(l).opacity,hint:l.querySelector('.rz-hint')&&l.querySelector('.rz-hint').textContent,x:r.left+r.width/2,h:r.height,cur:getComputedStyle(l.parentNode).cursor}})()")
+        check(hv['op'] == '1' and hv['hint'] == 'Cut' and abs(hv['x'] - x1) < 3 and hv['h'] >= bb['height'] and hv['cur'].startswith('url('), f'{tag}: hover line/hint/cursor {hv}')
+        pg.mouse.move(x1, y + 260); pg.wait_for_timeout(100)
+        check(pg.evaluate("getComputedStyle(document.querySelector('.rz-line')).opacity") == '0', f'{tag}: line stays after leaving')
+        pg.mouse.move(x1, y); pg.wait_for_timeout(150)
+        check(pg.evaluate("document.querySelector('.rz-hint')") is None and pg.evaluate("localStorage.getItem('joan-razor-hint')") == '1', f'{tag}: hint shown again')
+        pg.mouse.click(x1, y); pg.wait_for_timeout(450)
+        c1 = pg.evaluate("""()=>{const p=[...document.querySelectorAll('.rz-t')];return {n:p.length,aria:document.querySelector('.rz').getAttribute('aria-hidden'),inH1:document.getElementById('name').querySelector('.rz-t')!==null,
+          text:document.getElementById('name').textContent,undo:!document.querySelector('.rz-undo').hidden,tf:p.map(e=>e.style.transform),clip:p.map(e=>e.style.clipPath),hcol:getComputedStyle(document.getElementById('name')).color,
+          sel:getComputedStyle(document.getElementById('name')).userSelect,sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth}}""")
+        check(c1['n'] == 2 and c1['aria'] == 'true' and not c1['inH1'] and c1['text'] == 'Joan Almonte' and c1['undo'] and 'inset(' in c1['clip'][0] and c1['hcol'] == 'rgba(0, 0, 0, 0)' and c1['sel'] != 'none' and c1['sw'] <= c1['cw'], f'{tag}: after one cut {c1}')
+        dx = [float(re.search(r'(-?[\d.]+)px', t_).group(1)) for t_ in c1['tf']]
+        check(abs((dx[1] - dx[0]) - 6) < 0.6, f'{tag}: right part does not slide 6px {dx}')
+        sel = pg.evaluate("(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('name'));const s=getSelection();s.removeAllRanges();s.addRange(r);return s.toString()})()")
+        check(sel == 'Joan Almonte', f'{tag}: selection/copy of the heading {sel!r}')
+        pg.evaluate("getSelection().removeAllRanges()")
+        for f in (0.15, 0.3, 0.6, 0.7, 0.8, 0.9, 0.2, 0.05):
+            pg.mouse.click(txt[0] + (txt[1] - txt[0]) * f, y); pg.wait_for_timeout(120)
+        n = pg.evaluate("document.querySelectorAll('.rz-t').length")
+        check(n == 7, f'{tag}: pieces after many cuts {n} (6 cuts => 7)')
+        after = pg.evaluate("[...document.querySelectorAll('.role,.lede,.actions,#name')].map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height]})")
+        check(before == after, f'{tag}: layout shifted {before} {after}')
+        check(pg.evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth&&document.querySelectorAll('.rz-t').length>0&&[...document.querySelectorAll('.rz-t')].every(e=>{const r=e.getBoundingClientRect();return r.left>-60&&r.right<innerWidth+60})"), f'{tag}: pieces overflow the page')
+        lk = pg.evaluate("[...document.querySelectorAll('.actions a,.topbar a')].filter(a=>a.getClientRects().length).map(a=>{const r=a.getBoundingClientRect(),e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!(e&&e.closest('a')===a)})")
+        check(all(lk), f'{tag}: links obstructed {lk}')
+        pg.screenshot(path=f'/tmp/joan/l2/qa_razor_{w}.png', clip={'x': 0, 'y': 40, 'width': min(w, 760), 'height': 180})
+        pg.mouse.move(txt[0] + 6, y); pg.mouse.down(); pg.mouse.move(txt[0] + 120, y, steps=6); pg.mouse.move(txt[1] - 10, y, steps=10); pg.mouse.up(); pg.wait_for_timeout(500)
+        disp = pg.evaluate("""()=>[...document.querySelectorAll('.rz-t')].map(e=>{const a=parseFloat(e.style.clipPath.split(' ')[3]);const a2=isNaN(a)?0:a;const dx=parseFloat(e.style.transform.replace(/[^-\\d.]/g,''));return [a2,a2+dx]})""")
+        order = sorted(disp, key=lambda d_: d_[1])
+        seq = [d_[0] for d_ in order]
+        check(seq != sorted(seq) and seq[-1] <= 0, f'{tag}: drag did not reorder {seq}')
+        check(all(order[i + 1][1] - order[i][1] > 4 for i in range(len(order) - 1)), f'{tag}: pieces overlap after reorder')
+        pg.click('.rz-undo'); pg.wait_for_timeout(700)
+        check(pg.evaluate("[document.querySelectorAll('.rz-t').length,getComputedStyle(document.getElementById('name')).color,document.querySelector('.rz-undo').hidden]") == [0, 'rgb(236, 236, 234)', True], f'{tag}: undo')
+        pg.mouse.click(x1, y); pg.wait_for_timeout(500)
+        check(pg.evaluate("document.querySelectorAll('.rz-t').length") == 2, f'{tag}: second cut')
+        pg.mouse.move(5, 5); pg.wait_for_timeout(7000)
+        check(pg.evaluate("[document.querySelectorAll('.rz-t').length,document.querySelector('.rz-undo').hidden]") == [0, True], f'{tag}: pieces did not glide back after idle')
+        check(not errs, f'{tag}: errors {errs}')
+        ctx.close()
+    ctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+    bb = pg.locator('#name').bounding_box()
+    check(pg.evaluate("getComputedStyle(document.querySelector('.razor')).touchAction") in ('auto', 'manipulation'), 'razor touch: blocks scrolling')
+    pg.touchscreen.tap(bb['x'] + bb['width'] * 0.4, bb['y'] + bb['height'] * 0.5); pg.wait_for_timeout(500)
+    check(pg.evaluate("document.querySelectorAll('.rz-t').length") == 2 and pg.evaluate("getComputedStyle(document.querySelector('.rz-t')).touchAction") == 'pan-y', 'razor touch: tap did not cut')
+    pg.evaluate("window.scrollTo(0,200)"); check(pg.evaluate('scrollY') == 200, 'razor touch: cannot scroll')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(600)
+    bb = pg.locator('#name').bounding_box(); pg.mouse.click(bb['x'] + 300, bb['y'] + 40); pg.wait_for_timeout(100)
+    check(pg.evaluate("[document.querySelectorAll('.rz-t').length,getComputedStyle(document.querySelector('.rz-t')).transitionDuration]") == [2, '0s'], 'razor reduced motion: transition')
+    pg.click('.rz-undo'); check(pg.evaluate("document.querySelectorAll('.rz-t').length") == 0, 'razor reduced motion: undo not instant')
+    ctx.close()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 900}); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(600)
+    pg.evaluate("document.querySelector('.endname').scrollIntoView({block:'center',behavior:'instant'})"); pg.wait_for_timeout(300)
+    bb = pg.locator('.endname').bounding_box(); pg.mouse.click(bb['x'] + bb['width'] * 0.5, bb['y'] + bb['height'] * 0.5); pg.wait_for_timeout(450)
+    ce = pg.evaluate("[document.querySelectorAll('#contact .rz-t').length,document.querySelector('.endname').textContent,document.documentElement.scrollWidth<=document.documentElement.clientWidth]")
+    check(ce == [2, 'Joan Almonte', True], f'razor contact {ce}')
+    pg.screenshot(path='/tmp/joan/l2/qa_razor_contact.png')
+    ctx.close()
+
+
+def story_checks(b):
+    ctx, pg = fresh(b, 1440, 900)
+    g = lambda: pg.evaluate('__tl.get()')
+    pg.click('#mon-play'); pg.wait_for_timeout(150); pg.evaluate('__tl.pause()')
+    zs = {}
+    for t in (0.5, 5.0, 9.0, 9.6, 12.8, 16.4, 17.6, 18.8):
+        pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(750); zs[t] = round(g()['z'], 2)
+    check(zs[0.5] == 0 and zs[5.0] == 0 and zs[9.6] == 1 and zs[12.8] == 1 and zs[16.4] == 1 and zs[17.6] == 0 and zs[18.8] == 0 and 0 < zs[9.0] < 1, f'story: range by film time {zs}')
+    pg.evaluate('__tl.seek(5.0)'); pg.wait_for_timeout(700)
+    check(pg.evaluate("document.querySelector('.zoom button[aria-pressed=true]').dataset.zoom") == 'full', 'story: button not 2013-now at 5s')
+    pg.evaluate('__tl.seek(12.8)'); pg.wait_for_timeout(700)
+    check(pg.evaluate("document.querySelector('.zoom button[aria-pressed=true]').dataset.zoom") == 'recent', 'story: button not 2025-26 at 12.8s')
+    ov = pg.evaluate(CLIPS_OVERLAP_JS); check(not ov, f'story: clips overlap at 12.8s {ov}')
+    pg.evaluate('__tl.seek(2.0)'); pg.wait_for_timeout(500); pg.click('[data-zoom=recent]'); pg.wait_for_timeout(500)
+    pg.evaluate('__tl.seek(5.0)'); pg.wait_for_timeout(600)
+    check(round(g()['z'], 2) == 1, f'story: a manual zoom did not hold {g()["z"]}')
+    pg.evaluate('__tl.play()'); pg.wait_for_timeout(900); z1 = g()['z']
+    check(z1 < 0.5, f'story: the next play does not hand the range back to the film {z1}')
+    pg.evaluate('__tl.pause()')
+    pg.evaluate('__tl.seek(5.0)'); pg.wait_for_timeout(600)
+    r = pg.evaluate("(()=>{const s=document.getElementById('scrubber').getBoundingClientRect();return [s.left,s.width,s.top]})()")
+    pg.mouse.move(r[0] + r[1] * 0.5, r[2] + 10); pg.mouse.down()
+    pg.mouse.move(r[0] + r[1] * 0.88, r[2] + 10, steps=6); pg.wait_for_timeout(250)
+    sp = g()['span']
+    pg.mouse.move(r[0] + r[1] * 0.895, r[2] + 10, steps=4); pg.wait_for_timeout(500)
+    check(g()['span'] == sp and g()['t'] > 9.0, f'story: range moved while dragging {sp} {g()["span"]} t={g()["t"]}')
+    hx = pg.evaluate("document.getElementById('playhead').getBoundingClientRect().left")
+    check(abs(hx - (r[0] + r[1] * 0.895)) < 6, f'story: playhead not under the pointer while dragging {hx}')
+    pg.mouse.up(); pg.wait_for_timeout(900)
+    check(g()['span'] < sp * 0.5 and not g()['playing'], f'story: range did not settle after release {g()["span"]} vs {sp}')
+    pg.evaluate('__tl.seek(8.2)'); pg.wait_for_timeout(600); pg.evaluate('__tl.play()')
+    hs, over, mix_y, mix_m, tops = set(), [], False, False, set()
+    for _ in range(52):
+        pg.wait_for_timeout(55)
+        hs.add(round(pg.evaluate("document.querySelector('.tl-scroll').getBoundingClientRect().height"), 1)); tops.add(round(pg.evaluate("document.querySelector('.timeline').getBoundingClientRect().top"), 1))
+        o = pg.evaluate(CLIPS_OVERLAP_JS); over += [x for x in o if x.startswith('overlap')]
+        tk = pg.evaluate("[...document.querySelectorAll('#tl-ruler .tick')].filter(t=>t.getClientRects().length).map(t=>[t.textContent,+getComputedStyle(t).opacity])")
+        mix_y = mix_y or any(re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk)
+        mix_m = mix_m or any(not re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk)
+    pg.evaluate('__tl.pause()')
+    check(len(hs) == 1 and len(tops) == 1, f'story: hero/timeline height changed while playing {hs} {tops}')
+    check(not over, f'story: clip labels overlapped during the zoom {sorted(set(over))}')
+    pg.evaluate('__tl.seek(9.2)'); pg.wait_for_timeout(900)
+    tk = pg.evaluate("[...document.querySelectorAll('#tl-ruler .tick')].filter(t=>t.getClientRects().length).map(t=>[t.textContent,+getComputedStyle(t).opacity])")
+    mix_y = any(re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk); mix_m = any(not re.fullmatch(r'\d{4}', a) and 0.08 < op < 0.92 for a, op in tk)
+    check(mix_y and mix_m, f'story: ruler labels do not crossfade years {mix_y} / months {mix_m} {tk}')
+    pg.evaluate('__tl.seek(16.0)'); pg.wait_for_timeout(600); pg.evaluate('__tl.play()'); over = []
+    for _ in range(30):
+        pg.wait_for_timeout(55); over += [x for x in pg.evaluate(CLIPS_OVERLAP_JS) if x.startswith('overlap')]
+    pg.evaluate('__tl.pause()')
+    check(not over, f'story: clip labels overlapped zooming out {sorted(set(over))}')
+    for t, want in ((5.0, 'year'), (12.8, 'month')):
+        pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(800)
+        tk = pg.evaluate("[...document.querySelectorAll('#tl-ruler .tick')].filter(t=>t.getClientRects().length&&+getComputedStyle(t).opacity>0.5).map(t=>t.textContent)")
+        isy = [bool(re.fullmatch(r'\d{4}', a)) for a in tk]
+        check(tk and (all(isy) if want == 'year' else not any(isy)), f'story: ruler at {t}s {tk}')
+    r1 = pg.evaluate("document.querySelector('.tl-scroll').getBoundingClientRect().bottom"); check(r1 <= 900, f'story: hero bottom {r1}')
+    ctx.close()
+    for (w, h, mob) in ((1440, 900, False), (390, 664, True)):
+        ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=mob, is_mobile=mob); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(800)
+        pg.evaluate("document.querySelector('#monitor').scrollIntoView({block:'start',behavior:'instant'})")
+        pg.click('#mon-play'); pg.wait_for_timeout(200); pg.evaluate('__tl.pause()')
+        for t, nm in ((11.0, 'finish-it'), (13.0, 'rankero'), (15.2, 'synapse')):
+            pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(600); pg.evaluate(f'__tl.seek({t})'); pg.wait_for_timeout(200)
+            d = pg.evaluate('__tl.panes()')
+            m, y, gg = d['m'], d['y'], d['g']
+            check(abs(m['w'] / m['h'] - 1.6) < 0.01 and abs(m['w'] / d['w'] - 0.74) < 0.01 and m['x'] == 0 and m['y'] == 0, f'multicam {w} {nm}: main pane {m} of {d["w"]}x{d["h"]}')
+            check(abs(y['x'] - m['w']) < 1 and abs(gg['x'] - m['w']) < 1 and abs(y['w'] - (d['w'] - m['w'])) < 1 and abs(gg['y'] - d['h'] / 2) < 1 and abs(y['h'] - d['h'] / 2) < 1, f'multicam {w} {nm}: side column {y} {gg}')
+            check(d['sk'] == 1 and d['type'][0] >= (16 if mob else 22) and d['type'][1] >= 11.5 and d['h'] - m['h'] >= (44 if mob else 90), f'multicam {w} {nm}: title area {d["type"]} strip {d["h"] - m["h"]}')
+            cap = pg.evaluate("document.getElementById('cap-title').textContent")
+            check(cap == {'finish-it': 'Finish-It', 'rankero': 'Rankero', 'synapse': 'Synapse'}[nm], f'multicam {w}: caption {cap}')
+        pg.evaluate('__tl.seek(12.3)'); pg.wait_for_timeout(600); pg.evaluate('__tl.seek(12.3)'); pg.wait_for_timeout(200)
+        d = pg.evaluate('__tl.panes()')
+        check(d['m']['w'] < 1 and abs(d['y']['w'] - d['w'] / 2) < 1 and abs(d['g']['w'] - d['w'] / 2) < 1 and d['y']['h'] == d['h'] and d['sk'] == 0, f'two-up {w}: {d}')
+        cap = pg.evaluate("document.getElementById('cap-title').textContent")
+        check(cap == 'UPS Supply Chain Solutions and General Assembly', f'caption during split: {cap}')
+        pg.evaluate('__tl.seek(18.8)'); pg.wait_for_timeout(500); pg.evaluate('__tl.seek(18.8)'); pg.wait_for_timeout(200)
+        cp = pg.evaluate("[document.getElementById('cap-title').textContent,document.getElementById('cap-dates').textContent,document.getElementById('cap').textContent]")
+        check(cp[0] == 'Joan Almonte' and cp[1] == '2013 to now' and 'UPS' not in cp[2], f'end caption {cp}')
+        ctx.close()
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -577,6 +866,10 @@ def main():
         b = p.chromium.launch(executable_path=CHROME)
         if os.environ.get('QA_ONLY') == 'phone':
             phone_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
+        if os.environ.get('QA_ONLY') in ('story', 'grade', 'razor'):
+            {'story': story_checks, 'grade': grade_checks, 'razor': razor_checks}[os.environ['QA_ONLY']](b); print(f'{passes} checks passed, {len(fails)} failed')
+            for f in fails: print(' -', f)
+            return 1 if fails else 0
         if os.environ.get('QA_ONLY') == 'film':
             film_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
         for (w, h) in VIEWPORTS:
@@ -695,7 +988,7 @@ def main():
             check(52 <= ty <= 130, f'{tag}: Details target at {ty}')
             pg.evaluate("window.scrollTo(0,0)")
             # keyboard walk in full view
-            pg.click('[data-zoom=full]'); pg.wait_for_timeout(200)
+            pg.click('[data-zoom=full]'); pg.wait_for_timeout(450)
             pg.focus('.clip[data-id=csulb]'); pg.keyboard.press('Home'); seq = []
             for _ in range(7):
                 seq.append(pg.evaluate("document.querySelector('.clip.is-selected').dataset.id")); pg.keyboard.press('ArrowRight')
@@ -714,7 +1007,7 @@ def main():
             a = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)],vis=e=>getComputedStyle(e.closest('svg')).display!=='none';return {leaders:q('.leader').filter(vis).length,years:q('.leader').filter(vis).map(e=>e.dataset.year).join(','),
               caps:q('.art-cap').map(e=>e.textContent.trim()),scopes:q('.scope').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
               cards:q('#projects .item').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
-              labs:q('.art svg[role=img],.art .scopes[role=img],.art picture img').filter(e=>getComputedStyle(e).display!=='none').map(e=>e.getAttribute('aria-label')||e.getAttribute('alt')),
+              labs:q('.art svg[role=img],.art .scopes[role=img],.art picture img').filter(e=>e.getClientRects().length>0).map(e=>e.getAttribute('aria-label')||e.getAttribute('alt')),
               ids:q('.sec[data-track]').map(e=>e.id),h:document.documentElement.scrollHeight}}""")
             check(a['leaders'] == 5 and a['years'] == '2013,2014,2015,2016,2017', f'{tag}: leader frames {a["leaders"]} {a["years"]}')
             check(a['caps'] == ['Waveforms drawn from the pixels of the three screenshots above.', '100 containers. I track at least that many at any one time.', 'Film editing at Cal State Long Beach, 2013 to 2017.'], f'{tag}: captions {a["caps"]}')
@@ -748,6 +1041,9 @@ def main():
         extra_checks(b)
         art_checks(b)
         film_checks(b)
+        story_checks(b)
+        grade_checks(b)
+        razor_checks(b)
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')

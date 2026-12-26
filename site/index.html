@@ -10,6 +10,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/style.css">
+<script src="assets/theme.js"></script>
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Joan Almonte">
 <meta property="og:title" content="Joan Almonte | Full-stack software engineer">
@@ -44,6 +45,8 @@
 </script>
 <script src="assets/film.js" defer></script>
 <script src="assets/main.js" defer></script>
+<script src="assets/color.js" defer></script>
+<script src="assets/razor.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to main content</a>
@@ -63,7 +66,7 @@
 <div class="wrap">
   <section class="hero" aria-labelledby="name">
     <div class="intro">
-      <h1 id="name">Joan Almonte</h1>
+      <div class="razor" data-razor><h1 id="name">Joan Almonte</h1></div>
       <p class="role">Full-stack software engineer</p>
       <p class="lede">I build web apps with React, Node.js, Django and PostgreSQL. I trained as a film editor and have worked in customs brokerage operations since 2021.</p>
       <p class="where">Kissimmee, FL</p>
@@ -170,6 +173,7 @@
           </div>
         </div>
 
+        <div class="tl-grid" id="tl-grid" aria-hidden="true"></div>
         <div class="playhead" id="playhead" aria-hidden="true"></div>
       </div>
     </div>
@@ -273,10 +277,15 @@
       </article>
       <figure class="art art-yard" data-art>
         <div class="art-stage">
-          <picture>
+          <picture class="y-d">
             <source media="(max-width: 759px)" srcset="assets/img/yard-narrow.svg" width="358" height="324">
             <source media="(max-width: 1099px)" srcset="assets/img/yard-medium.svg" width="720" height="250">
             <img src="assets/img/yard.svg" width="1232" height="302" loading="lazy" alt="Side-view drawing of a container yard: 100 shipping containers in uneven stacks several high, with a gantry crane lifting one.">
+          </picture>
+          <picture class="y-l">
+            <source media="(max-width: 759px)" srcset="assets/img/yard-light-narrow.svg" width="358" height="324">
+            <source media="(max-width: 1099px)" srcset="assets/img/yard-light-medium.svg" width="720" height="250">
+            <img src="assets/img/yard-light.svg" width="1232" height="302" loading="lazy" alt="Side-view drawing of a container yard: 100 shipping containers in uneven stacks several high, with a gantry crane lifting one.">
           </picture>
           <div class="art-dim" aria-hidden="true"></div><div class="art-head" aria-hidden="true"></div>
         </div>
@@ -337,7 +346,7 @@
     <div class="sec-lab"><h2 id="contact-h">Contact</h2></div>
     <div class="sec-body">
       <div class="endcard">
-        <p class="endname">Joan Almonte</p>
+        <div class="razor" data-razor><p class="endname">Joan Almonte</p></div>
         <ul class="contact">
           <li><a href="mailto:jalmontenunez@icloud.com">jalmontenunez@icloud.com</a></li>
           <li><a href="https://linkedin.com/in/joanmalmonte">linkedin.com/in/joanmalmonte</a></li>
