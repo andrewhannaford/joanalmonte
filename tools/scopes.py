@@ -4,17 +4,18 @@
 For every image column the distribution of pixel brightness is plotted vertically
 (0 at the bottom, 100 at the top), coloured by the true colour of the pixels in that cell,
 with density as alpha, on a transparent background. Output: site/assets/img/scope-<name>.webp
-(2x, 800x600). The graticule and its numbers are drawn on the page, not baked in.
+(440x330: about 1x on desktop, a little soft on purpose, to keep each file near 50 KB). The graticule and its numbers are drawn on the page, not baked in.
 
 Usage: python3 tools/scopes.py   (PIL only, no numpy)
 """
 import colorsys, os
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMG = os.path.join(ROOT, 'site/assets/img')
 NAMES = ['finishit', 'rankero', 'synapse']
-W, H = 800, 600          # output @2x (400x300 css px)
+W, H = 800, 600          # drawn at 800x600, then softened and saved at OUT_W x OUT_H
+OUT_W, OUT_H = 440, 330
 BINS = 150               # brightness bins (4px each @2x), smoothed on resize
 ROWS = 360               # sample rows per column
 
@@ -60,7 +61,7 @@ def scope(name):
 
 if __name__ == '__main__':
     for n in NAMES:
-        im = scope(n)
+        im = scope(n).filter(ImageFilter.GaussianBlur(1.0)).resize((OUT_W, OUT_H), Image.LANCZOS)
         p = os.path.join(IMG, f'scope-{n}.webp')
-        im.save(p, 'WEBP', quality=55, method=6, alpha_quality=70)
+        im.save(p, 'WEBP', quality=45, method=6, alpha_quality=30)
         print(p, os.path.getsize(p))
