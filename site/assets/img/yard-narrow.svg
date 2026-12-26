@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 358 422" width="358" height="422" fill="none">
+<defs><pattern id="cor" width="3" height="10" patternUnits="userSpaceOnUse"><path d="M1 0v10" stroke="#000" stroke-opacity="0.2" stroke-width="0.8"/></pattern><g id="b20"><rect width="32.0" height="13.6" fill="currentColor"/><rect width="32.0" height="13.6" fill="url(#cor)"/><path d="M0 0H32.0V1.5H0ZM0 12.1H32.0V13.6H0Z" fill="#000" fill-opacity="0.32"/><path d="M3.6 1.5v10.6M28.4 1.5v10.6" stroke="#000" stroke-opacity="0.4" stroke-width="0.7"/><path d="M6.1 10.0h5M20.9 10.0h5" stroke="#000" stroke-opacity="0.45" stroke-width="1"/><path d="M0 0h3.4v2.6H0ZM28.6 0h3.4v2.6h-3.4ZM0 11.0h3.4v2.6H0ZM28.6 11.0h3.4v2.6h-3.4Z" fill="#1c1c1d" fill-opacity="0.85"/><path d="M0 0.4H32.0" stroke="#fff" stroke-opacity="0.22" stroke-width="0.6"/><rect width="32.0" height="13.6" stroke="#141415" stroke-width="0.7"/></g><g id="b40"><rect width="64.0" height="13.6" fill="currentColor"/><rect width="64.0" height="13.6" fill="url(#cor)"/><path d="M0 0H64.0V1.5H0ZM0 12.1H64.0V13.6H0Z" fill="#000" fill-opacity="0.32"/><path d="M3.6 1.5v10.6M60.4 1.5v10.6" stroke="#000" stroke-opacity="0.4" stroke-width="0.7"/><path d="M14.8 10.0h5M44.2 10.0h5" stroke="#000" stroke-opacity="0.45" stroke-width="1"/><path d="M0 0h3.4v2.6H0ZM60.6 0h3.4v2.6h-3.4ZM0 11.0h3.4v2.6H0ZM60.6 11.0h3.4v2.6h-3.4Z" fill="#1c1c1d" fill-opacity="0.85"/><path d="M0 0.4H64.0" stroke="#fff" stroke-opacity="0.22" stroke-width="0.6"/><rect width="64.0" height="13.6" stroke="#141415" stroke-width="0.7"/></g></defs>
+<path d="M0 74.5H358" stroke="#4a4a4d" stroke-width="1"/>
+<path d="M6 75.0l-4 4M18 75.0l-4 4M30 75.0l-4 4M42 75.0l-4 4M54 75.0l-4 4M66 75.0l-4 4M78 75.0l-4 4M90 75.0l-4 4M102 75.0l-4 4M114 75.0l-4 4M126 75.0l-4 4M138 75.0l-4 4M150 75.0l-4 4M162 75.0l-4 4M174 75.0l-4 4M186 75.0l-4 4M198 75.0l-4 4M210 75.0l-4 4M222 75.0l-4 4M234 75.0l-4 4M246 75.0l-4 4M258 75.0l-4 4M270 75.0l-4 4M282 75.0l-4 4M294 75.0l-4 4M306 75.0l-4 4M318 75.0l-4 4M330 75.0l-4 4M342 75.0l-4 4M354 75.0l-4 4" stroke="#333336" stroke-width="0.8"/>
+<path d="M0 150.5H358" stroke="#4a4a4d" stroke-width="1"/>
+<path d="M6 151.0l-4 4M18 151.0l-4 4M30 151.0l-4 4M42 151.0l-4 4M54 151.0l-4 4M66 151.0l-4 4M78 151.0l-4 4M90 151.0l-4 4M102 151.0l-4 4M114 151.0l-4 4M126 151.0l-4 4M138 151.0l-4 4M150 151.0l-4 4M162 151.0l-4 4M174 151.0l-4 4M186 151.0l-4 4M198 151.0l-4 4M210 151.0l-4 4M222 151.0l-4 4M234 151.0l-4 4M246 151.0l-4 4M258 151.0l-4 4M270 151.0l-4 4M282 151.0l-4 4M294 151.0l-4 4M306 151.0l-4 4M318 151.0l-4 4M330 151.0l-4 4M342 151.0l-4 4M354 151.0l-4 4" stroke="#333336" stroke-width="0.8"/>
+<path d="M0 212.9H358" stroke="#4a4a4d" stroke-width="1"/>
+<path d="M6 213.4l-4 4M18 213.4l-4 4M30 213.4l-4 4M42 213.4l-4 4M54 213.4l-4 4M66 213.4l-4 4M78 213.4l-4 4M90 213.4l-4 4M102 213.4l-4 4M114 213.4l-4 4M126 213.4l-4 4M138 213.4l-4 4M150 213.4l-4 4M162 213.4l-4 4M174 213.4l-4 4M186 213.4l-4 4M198 213.4l-4 4M210 213.4l-4 4M222 213.4l-4 4M234 213.4l-4 4M246 213.4l-4 4M258 213.4l-4 4M270 213.4l-4 4M282 213.4l-4 4M294 213.4l-4 4M306 213.4l-4 4M318 213.4l-4 4M330 213.4l-4 4M342 213.4l-4 4M354 213.4l-4 4" stroke="#333336" stroke-width="0.8"/>
+<path d="M0 275.3H358" stroke="#4a4a4d" stroke-width="1"/>
+<path d="M6 275.8l-4 4M18 275.8l-4 4M30 275.8l-4 4M42 275.8l-4 4M54 275.8l-4 4M66 275.8l-4 4M78 275.8l-4 4M90 275.8l-4 4M102 275.8l-4 4M114 275.8l-4 4M126 275.8l-4 4M138 275.8l-4 4M150 275.8l-4 4M162 275.8l-4 4M174 275.8l-4 4M186 275.8l-4 4M198 275.8l-4 4M210 275.8l-4 4M222 275.8l-4 4M234 275.8l-4 4M246 275.8l-4 4M258 275.8l-4 4M270 275.8l-4 4M282 275.8l-4 4M294 275.8l-4 4M306 275.8l-4 4M318 275.8l-4 4M330 275.8l-4 4M342 275.8l-4 4M354 275.8l-4 4" stroke="#333336" stroke-width="0.8"/>
+<path d="M0 414.5H358" stroke="#4a4a4d" stroke-width="1"/>
+<path d="M6 415.0l-4 4M18 415.0l-4 4M30 415.0l-4 4M42 415.0l-4 4M54 415.0l-4 4M66 415.0l-4 4M78 415.0l-4 4M90 415.0l-4 4M102 415.0l-4 4M114 415.0l-4 4M126 415.0l-4 4M138 415.0l-4 4M150 415.0l-4 4M162 415.0l-4 4M174 415.0l-4 4M186 415.0l-4 4M198 415.0l-4 4M210 415.0l-4 4M222 415.0l-4 4M234 415.0l-4 4M246 415.0l-4 4M258 415.0l-4 4M270 415.0l-4 4M282 415.0l-4 4M294 415.0l-4 4M306 415.0l-4 4M318 415.0l-4 4M330 415.0l-4 4M342 415.0l-4 4M354 415.0l-4 4" stroke="#333336" stroke-width="0.8"/>
+<use class="ctr" href="#b20" x="6.0" y="60.4" color="#3a5660"/>
+<use class="ctr" href="#b20" x="6.0" y="46.8" color="#75555a"/>
+<use class="ctr" href="#b20" x="6.0" y="33.2" color="#837252"/>
+<use class="ctr" href="#b20" x="73.0" y="60.4" color="#77633a"/>
+<use class="ctr" href="#b20" x="73.0" y="46.8" color="#725f3e"/>
+<use class="ctr" href="#b20" x="73.0" y="33.2" color="#6e5c35"/>
+<use class="ctr" href="#b20" x="73.0" y="19.6" color="#725f3e"/>
+<use class="ctr" href="#b20" x="73.0" y="6.0" color="#3a5660"/>
+<use class="ctr" href="#b20" x="140.0" y="60.4" color="#6e5c35"/>
+<use class="ctr" href="#b20" x="140.0" y="46.8" color="#77633a"/>
+<use class="ctr" href="#b20" x="140.0" y="33.2" color="#77633a"/>
+<use class="ctr" href="#b20" x="140.0" y="19.6" color="#685836"/>
+<use class="ctr" href="#b20" x="140.0" y="6.0" color="#6e5c35"/>
+<use class="ctr" href="#b20" x="175.0" y="60.4" color="#725f3e"/>
+<use class="ctr" href="#b20" x="175.0" y="46.8" color="#685836"/>
+<use class="ctr" href="#b20" x="210.0" y="60.4" color="#7d6941"/>
+<use class="ctr" href="#b20" x="210.0" y="46.8" color="#806d49"/>
+<use class="ctr" href="#b20" x="210.0" y="33.2" color="#806d49"/>
+<use class="ctr" href="#b20" x="277.0" y="60.4" color="#77633a"/>
+<use class="ctr" href="#b20" x="277.0" y="46.8" color="#806d49"/>
+<use class="ctr" href="#b20" x="277.0" y="33.2" color="#837252"/>
+<use class="ctr" href="#b20" x="277.0" y="19.6" color="#7d6941"/>
+<use class="ctr" href="#b20" x="277.0" y="6.0" color="#7d6941"/>
+<use class="ctr" href="#b20" x="312.0" y="60.4" color="#5c5c5e"/>
+<use class="ctr" href="#b20" x="312.0" y="46.8" color="#725f3e"/>
+<use class="ctr" href="#b20" x="6.0" y="136.4" color="#8e6a6f"/>
+<use class="ctr" href="#b20" x="6.0" y="122.8" color="#8e7647"/>
+<use class="ctr" href="#b20" x="6.0" y="109.2" color="#876f3f"/>
+<use class="ctr" href="#b20" x="6.0" y="95.6" color="#876f3f"/>
+<use class="ctr" href="#b20" x="6.0" y="82.0" color="#988764"/>
+<use class="ctr" href="#b20" x="73.0" y="136.4" color="#727273"/>
+<use class="ctr" href="#b20" x="73.0" y="122.8" color="#816a44"/>
+<use class="ctr" href="#b20" x="73.0" y="109.2" color="#676769"/>
+<use class="ctr" href="#b20" x="108.0" y="136.4" color="#75623a"/>
+<use class="ctr" href="#b20" x="143.0" y="136.4" color="#75623a"/>
+<use class="ctr" href="#b20" x="210.0" y="136.4" color="#3f606c"/>
+<use class="ctr" href="#b20" x="210.0" y="122.8" color="#845f64"/>
+<use class="ctr" href="#b20" x="210.0" y="109.2" color="#988764"/>
+<use class="ctr" href="#b20" x="245.0" y="136.4" color="#927b51"/>
+<use class="ctr" href="#b20" x="245.0" y="122.8" color="#876f3f"/>
+<use class="ctr" href="#b20" x="245.0" y="109.2" color="#555558"/>
+<use class="ctr" href="#b20" x="245.0" y="95.6" color="#816a44"/>
+<use class="ctr" href="#b20" x="245.0" y="82.0" color="#94815b"/>
+<use class="ctr" href="#b20" x="280.0" y="136.4" color="#527580"/>
+<use class="ctr" href="#b20" x="280.0" y="122.8" color="#7c673a"/>
+<use class="ctr" href="#b20" x="280.0" y="109.2" color="#676769"/>
+<use class="ctr" href="#b20" x="280.0" y="95.6" color="#676769"/>
+<use class="ctr" href="#b20" x="315.0" y="136.4" color="#8e7647"/>
+<use class="ctr" href="#b20" x="315.0" y="122.8" color="#7c673a"/>
+<use class="ctr" href="#b20" x="315.0" y="109.2" color="#8e7647"/>
+<use class="ctr" href="#b20" x="315.0" y="95.6" color="#8e6a6f"/>
+<use class="ctr" href="#b20" x="315.0" y="82.0" color="#7c673a"/>
+<use class="ctr" href="#b20" x="6.0" y="198.8" color="#967b44"/>
+<use class="ctr" href="#b20" x="6.0" y="185.2" color="#826c3f"/>
+<use class="ctr" href="#b20" x="73.0" y="198.8" color="#a38958"/>
+<use class="ctr" href="#b20" x="73.0" y="185.2" color="#5e5e61"/>
+<use class="ctr" href="#b20" x="73.0" y="171.6" color="#446a77"/>
+<use class="ctr" href="#b20" x="108.0" y="198.8" color="#a38958"/>
+<use class="ctr" href="#b20" x="108.0" y="185.2" color="#826c3f"/>
+<use class="ctr" href="#b20" x="108.0" y="171.6" color="#727274"/>
+<use class="ctr" href="#b20" x="143.0" y="198.8" color="#a38958"/>
+<use class="ctr" href="#b20" x="178.0" y="198.8" color="#446a77"/>
+<use class="ctr" href="#b20" x="178.0" y="185.2" color="#9f844d"/>
+<use class="ctr" href="#b20" x="178.0" y="171.6" color="#8a723e"/>
+<use class="ctr" href="#b20" x="245.0" y="198.8" color="#9f844d"/>
+<use class="ctr" href="#b20" x="245.0" y="185.2" color="#967b44"/>
+<use class="ctr" href="#b20" x="245.0" y="171.6" color="#967b44"/>
+<use class="ctr" href="#b20" x="245.0" y="158.0" color="#9f767b"/>
+<use class="ctr" href="#b20" x="312.0" y="198.8" color="#826c3f"/>
+<use class="ctr" href="#b20" x="312.0" y="185.2" color="#967b44"/>
+<use class="ctr" href="#b20" x="312.0" y="171.6" color="#8a723e"/>
+<use class="ctr" href="#b20" x="6.0" y="261.2" color="#9e814f"/>
+<use class="ctr" href="#b20" x="6.0" y="247.6" color="#b89e6d"/>
+<use class="ctr" href="#b20" x="6.0" y="234.0" color="#8f7743"/>
+<use class="ctr" href="#b20" x="6.0" y="220.4" color="#b89e6d"/>
+<use class="ctr" href="#b20" x="41.0" y="261.2" color="#9e814f"/>
+<use class="ctr" href="#b20" x="41.0" y="247.6" color="#b49760"/>
+<use class="ctr" href="#b20" x="41.0" y="234.0" color="#ba8f94"/>
+<use class="ctr" href="#b20" x="41.0" y="220.4" color="#b49760"/>
+<use class="ctr" href="#b20" x="108.0" y="261.2" color="#b09154"/>
+<use class="ctr" href="#b20" x="108.0" y="247.6" color="#578593"/>
+<use class="ctr" href="#b20" x="108.0" y="234.0" color="#a68749"/>
+<use class="ctr" href="#b20" x="143.0" y="261.2" color="#a68749"/>
+<use class="ctr" href="#b20" x="143.0" y="247.6" color="#a68749"/>
+<use class="ctr" href="#b20" x="178.0" y="261.2" color="#987d42"/>
+<use class="ctr" href="#b20" x="178.0" y="247.6" color="#b89e6d"/>
+<use class="ctr" href="#b20" x="178.0" y="234.0" color="#b89e6d"/>
+<use class="ctr" href="#b20" x="213.0" y="261.2" color="#b49760"/>
+<use class="ctr" href="#b20" x="213.0" y="247.6" color="#987d42"/>
+<use class="ctr" href="#b20" x="213.0" y="234.0" color="#bda779"/>
+<use class="ctr" href="#b20" x="280.0" y="261.2" color="#987d42"/>
+<use class="ctr" href="#b20" x="280.0" y="247.6" color="#8f7743"/>
+<use class="ctr" href="#b20" x="280.0" y="234.0" color="#a68749"/>
+<use class="ctr" href="#b20" x="6.0" y="400.4" color="#9f8348"/>
+<use class="ctr" href="#b20" x="41.0" y="400.4" color="#c4a15b"/>
+<use class="ctr" href="#b20" x="252.0" y="400.4" color="#b08f56"/>
+<use class="ctr" href="#b20" x="319.0" y="400.4" color="#707074"/>
+<use class="ctr" href="#b20" x="150.0" y="400.4" color="#cdb078"/>
+<use class="ctr" href="#b20" x="150.0" y="386.8" color="#cdb078"/>
+<use class="ctr lift" href="#b20" x="150.0" y="363.2" color="#9f8348"/>
+<g fill="none" stroke="#bdbdb8" stroke-width="1" stroke-linecap="square"><path d="M94 286.8H270M94 299.8H270"/><path stroke-width="0.7" d="M94.0 286.8L108.7 299.8L123.3 286.8L138.0 299.8L152.7 286.8L167.3 299.8L182.0 286.8L196.7 299.8L211.3 286.8L226.0 299.8L240.7 286.8L255.3 299.8L270.0 286.8"/><path d="M94 286.8V299.8M270 286.8V299.8"/><path d="M113 299.8L110 407.0M123 299.8L126 407.0"/><path stroke-width="0.7" d="M113.0 299.8L123.8 326.6L111.5 353.4L125.2 380.2L110.0 407.0"/><path d="M106 407.0H130V411.0H106Z"/><circle cx="111" cy="412.4" r="1.6"/><circle cx="125" cy="412.4" r="1.6"/><path d="M241 299.8L238 407.0M251 299.8L254 407.0"/><path stroke-width="0.7" d="M241.0 299.8L251.8 326.6L239.5 353.4L253.2 380.2L238.0 407.0"/><path d="M234 407.0H258V411.0H234Z"/><circle cx="239" cy="412.4" r="1.6"/><circle cx="253" cy="412.4" r="1.6"/><path d="M125 323.8h14v10h-14z"/><path d="M167.0 299.8v8h30v-8"/><path stroke-width="0.8" d="M171.0 307.8L154.0 358.2M193.0 307.8L210.0 358.2M178.0 307.8V358.2M186.0 307.8V358.2"/><path d="M150.0 358.2H214.0V363.2H150.0Z"/></g>
+</svg>

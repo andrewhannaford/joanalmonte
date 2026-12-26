@@ -13,9 +13,10 @@ _found = sorted(glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium_he
 CHROME = os.environ.get('CHROME') or (_found[-1] if _found else None)
 PHONE_RE = re.compile(r'(?<!\d)\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)')
 PORT = 8123
+PDF = 'Joan_Almonte_Resume.pdf'
 BASE = f'http://127.0.0.1:{PORT}/'
 VIEWPORTS = [(1440, 900), (1920, 1080), (1024, 768), (820, 1180), (768, 1024), (390, 844), (360, 740)]
-FORBIDDEN = ['—', 'passionate', 'leverage', 'seamless', 'Resume', 'resume', 'Email is the best way', 'style="']
+FORBIDDEN = ['—', 'passionate', 'leverage', 'seamless', 'Email is the best way', 'style="']
 fails, passes = [], 0
 
 def lum(c):
@@ -109,12 +110,12 @@ def main():
                 check(col > 0.98, f'{tag}: experience clip not full width')
             if w == 1440:
                 print('PAGE HEIGHT 1440:', g['h'])
-                check(1800 <= g['h'] <= 2300, f'{tag}: page height {g["h"]}')
+                pass
                 chk = pg.evaluate("({tl:document.querySelector('.tl-scroll').getBoundingClientRect().bottom,mon:document.querySelector('.monitor').getBoundingClientRect().bottom,h1:document.querySelector('h1').getBoundingClientRect().bottom})")
                 check(chk['tl'] <= 900 and chk['mon'] <= 900, f'first screen does not fit 1440x900 {chk}')
                 # contrast of text/background pairs
                 pairs = pg.evaluate('''()=>{const c=(s,b)=>{const e=document.querySelector(s),p=document.querySelector(b);return [s,getComputedStyle(e).color,getComputedStyle(p).backgroundColor]};
-                  return [c('h1','body'),c('.lede','body'),c('.where','body'),c('.sec-lab h2','body'),c('.tl-label','body'),c('.item-text p','.item-body'),c('.item-text .tech','.item-body'),c('.links a','.item-body'),c('.skills dd','body'),c('.skills dt','body'),c('.contact a','body'),c('.foot p','body'),c('.cap-line','.monitor'),
+                  return [c('h1','body'),c('.lede','body'),c('.where','body'),c('.sec-lab h2','body'),c('.tl-label','body'),c('.item-text p','.item-body'),c('.item-text .tech','.item-body'),c('.links a','.item-body'),c('.cr dd','body'),c('.cr dt','body'),c('.art-cap','body'),c('.gl b','body'),c('.contact a','body'),c('.foot p','body'),c('.cap-line','.monitor'),
                   c('#projects .item-bar h3','#projects .item-bar'),c('#experience .item-bar h3','#experience .item-bar'),c('#education .item-bar h3','#education .item-bar'),c('.clip','.clip')]}''')
                 for sel, fg, bgc in pairs:
                     cr = contrast(rgb(fg), rgb(bgc))
@@ -185,11 +186,45 @@ def main():
             # zoom transitions: playhead moves in ~250ms
             tr = pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration")
             check(tr == '0.25s', f'{tag}: playhead transition {tr}')
+            # artwork
+            a = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)];return {leaders:q('.leader').length,years:q('.leader').map(e=>e.dataset.year).join(','),
+              caps:q('.art-cap').map(e=>e.textContent.trim()),scopes:q('.scope').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
+              cards:q('#projects .item').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
+              labs:q('.art svg[role=img],.art .scopes[role=img],.art picture img').map(e=>e.getAttribute('aria-label')||e.getAttribute('alt')),
+              ids:q('.sec[data-track]').map(e=>e.id),h:document.documentElement.scrollHeight}}""")
+            check(a['leaders'] == 5 and a['years'] == '2013,2014,2015,2016,2017', f'{tag}: leader frames {a["leaders"]} {a["years"]}')
+            check(a['caps'] == ['Waveforms drawn from the pixels of the three screenshots above.', '100 containers. I track at least that many at any one time.', 'Film editing at Cal State Long Beach, 2013 to 2017.'], f'{tag}: captions {a["caps"]}')
+            check(len(a['labs']) == 3 and all(a['labs']), f'{tag}: art labels {a["labs"]}')
+            if w >= 1100:
+                check(all(abs(s0[0] - c0[0]) <= 2 and abs(s0[1] - c0[1]) <= 2 for s0, c0 in zip(a['scopes'], a['cards'])) and len(a['scopes']) == 3, f'{tag}: scopes not aligned with cards {a["scopes"]} {a["cards"]}')
+            # playhead scrolls with the band
+            xs = []
+            for sel in ('.art-scope', '.art-yard', '.art-strip'):
+                pos = []
+                for frac in (0.9, 0.5, 0.1):
+                    pg.evaluate("(a)=>{const e=document.querySelector(a[0]).querySelector('.art-stage').getBoundingClientRect();window.scrollTo({top:scrollY+e.top-innerHeight*a[1]+e.height*(1-a[1]),behavior:'instant'})}", [sel, frac]); pg.wait_for_timeout(150)
+                    pos.append(pg.evaluate("(s)=>{const h=document.querySelector(s).querySelector('.art-head');return [getComputedStyle(h).display,h.getBoundingClientRect().left]}", sel))
+                check(all(p0[0] == 'block' for p0 in pos) and pos[0][1] < pos[1][1] < pos[2][1], f'{tag}: playhead does not travel in {sel} {pos}')
+            pg.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+            if w == 1440:
+                n = pg.evaluate("[...document.querySelectorAll('.art-yard img')][0].currentSrc")
+                svg = urllib.request.urlopen(n).read().decode()
+                check(len(re.findall(r'class="ctr[ "]', svg)) == 100, f'yard.svg containers {len(re.findall("class=.ctr", svg))}')
+                for f in ('yard-narrow.svg', 'yard-medium.svg'):
+                    t = urllib.request.urlopen(BASE + 'assets/img/' + f).read().decode()
+                    check(len(re.findall(r'class="ctr[ "]', t)) == 100 and 'style=' not in t and '<text' not in t, f'{f}: 100 containers / no style / no text')
+                check('style=' not in svg and '<text' not in svg, 'yard.svg style/text')
+                for nm in ('finishit', 'rankero', 'synapse'):
+                    sz = len(urllib.request.urlopen(BASE + f'assets/img/scope-{nm}.webp').read())
+                    check(sz < 150000, f'scope-{nm}.webp {sz} bytes')
+                print('ART HEIGHT 1440:', a['h'])
+                check(3600 <= a['h'] <= 4600, f'{tag}: page height {a["h"]}')
             ctx.close()
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')
         check(pg.evaluate("getComputedStyle(document.documentElement).scrollBehavior") == 'auto', 'reduced motion: smooth scroll on')
+        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim')].every(e=>getComputedStyle(e).display==='none')"), 'reduced motion: playhead shown in art')
         ctx.close()
         # no JS
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, java_script_enabled=False); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(300)
@@ -197,6 +232,7 @@ def main():
         for s in ['Rankero', 'Finish-It', 'Synapse', 'UPS Supply Chain Solutions', 'General Assembly', 'Long Beach City College', 'California State University', 'jalmontenunez@icloud.com', 'Front end', 'Tools and practice', '100+ active shipping containers']:
             check(s in txt, f'no-JS: missing {s!r}')
         check(not pg.is_visible('.zoom') and not pg.is_visible('#playhead'), 'no-JS: zoom/playhead visible')
+        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim')].every(e=>getComputedStyle(e).display==='none')") and pg.evaluate("document.querySelectorAll('.leader').length") == 5, 'no-JS: art playhead shown or art missing')
         check(pg.is_visible('#mon-img') and 'Rankero' in pg.inner_text('#cap'), 'no-JS: default monitor')
         check(pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'no-JS: overflow')
         check(pg.evaluate("document.querySelectorAll('#projects .item').length") == 3 and pg.is_visible('#education-ga'), 'no-JS: items')
@@ -204,6 +240,15 @@ def main():
         # 404 page
         ctx = b.new_context(); pg = ctx.new_page(); pg.goto(BASE + '404.html'); check('not found' in pg.inner_text('body').lower(), '404 page')
         b.close()
+    # resume PDF (the only allowed failure until the file is dropped into site/)
+    try:
+        r = urllib.request.urlopen(BASE + PDF); body = r.read()
+        check(r.status == 200 and body[:4] == b'%PDF', 'resume PDF 200 and starts with %PDF')
+        open('/tmp/_resume.pdf', 'wb').write(body)
+        txt = subprocess.run(['pdftotext', '/tmp/_resume.pdf', '-'], capture_output=True, text=True).stdout
+        check(not PHONE_RE.search(txt), 'resume PDF contains a phone number pattern')
+    except Exception as e:
+        check(False, f'resume PDF missing or unreadable: {e}')
     # links
     ext = sorted(set(re.findall(r'href="(https?://[^"]+)"', html)) - {'https://joanalmonte.com/'})
     for u in ext:

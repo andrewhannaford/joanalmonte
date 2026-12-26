@@ -277,6 +277,49 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); reveal(); });
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else init();
+  // The artwork bands: a copy of the timeline playhead travels across each band as it scrolls through the
+  // viewport (0 as it enters at the bottom, 1 as it leaves at the top). Left of it the art is at full strength,
+  // right of it dimmed. Only transforms are written; reduced motion or no JS leaves the art plain.
+  function initArt() {
+    var bands = Array.prototype.slice.call(document.querySelectorAll('[data-art]')).map(function (b) {
+      return { b: b, stage: b.querySelector('.art-stage'), dim: b.querySelector('.art-dim'), head: b.querySelector('.art-head'), x: -1 };
+    });
+    if (!bands.length) return;
+    var mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var pending = false;
+
+    function frame() {
+      pending = false;
+      if (mq.matches) return;
+      var vh = window.innerHeight;
+      bands.forEach(function (o) {
+        var r = o.stage.getBoundingClientRect();
+        var p = (vh - r.top) / (vh + r.height);
+        p = p < 0 ? 0 : p > 1 ? 1 : p;
+        var x = Math.round(p * r.width * 2) / 2;
+        if (x === o.x) return;
+        o.x = x;
+        var t = 'translate3d(' + x + 'px,0,0)';
+        o.dim.style.transform = t;
+        o.head.style.transform = t;
+      });
+    }
+    function request() {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(frame);
+    }
+    function apply() {
+      bands.forEach(function (o) { o.b.classList.toggle('is-live', !mq.matches); o.x = -1; });
+      if (!mq.matches) frame();
+    }
+    window.addEventListener('scroll', request, { passive: true });
+    window.addEventListener('resize', request, { passive: true });
+    if (mq.addEventListener) mq.addEventListener('change', apply);
+    apply();
+  }
+
+  function boot() { init(); initArt(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();
