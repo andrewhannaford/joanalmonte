@@ -157,13 +157,14 @@
       probe.setAttribute('aria-hidden', 'true');
       probe.style.cssText = 'position:absolute;left:0;right:0;top:0;visibility:hidden;pointer-events:none;min-height:0';
       cap.parentNode.appendChild(probe);
-      var max = 0;
+      var max = 0, maxCard = 0;
       var wasCard = monitor.classList.contains('is-card');
       monitor.classList.remove('is-card');
       probe.style.width = cap.getBoundingClientRect().width + 'px';
       clips.forEach(function (c) {
         captionFor(probe, c);
-        max = Math.max(max, Math.ceil(probe.getBoundingClientRect().height));
+        var ph = Math.ceil(probe.getBoundingClientRect().height);
+        if (c.dataset.img) max = Math.max(max, ph); else maxCard = Math.max(maxCard, ph);
       });
       cap.parentNode.removeChild(probe);
       monitor.style.setProperty('--cap-min', max + 'px');
@@ -185,8 +186,9 @@
         cardH = Math.max(cardH, Math.ceil(cp.getBoundingClientRect().height));
       });
       frame.removeChild(cp);
-      var frameH = Math.max((monitor.clientWidth * 10) / 16, cardH);
-      monitor.style.height = Math.round((frameH + max + 2) * 100) / 100 + 'px';
+      // total = the taller of (16:10 picture + tallest project caption) and (tallest card + tallest card caption)
+      var total = Math.max((monitor.clientWidth * 10) / 16 + max, cardH + maxCard);
+      monitor.style.height = Math.round((total + 2) * 100) / 100 + 'px';
       monitor.classList.toggle('is-card', wasCard);
     }
 
@@ -325,7 +327,7 @@
   // right of it dimmed. Only transforms are written; reduced motion or no JS leaves the art plain.
   function initArt() {
     var bands = Array.prototype.slice.call(document.querySelectorAll('[data-art]')).map(function (b) {
-      return { b: b, stage: b.querySelector('.art-stage'), dim: b.querySelector('.art-dim'), head: b.querySelector('.art-head'), x: -1 };
+      return { b: b, stage: b.querySelector('.art-stage'), dim: Array.prototype.slice.call(b.querySelectorAll('.art-dim')), head: b.querySelector('.art-head'), x: -1 };
     });
     if (!bands.length) return;
     var mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -343,7 +345,7 @@
         if (x === o.x) return;
         o.x = x;
         var t = 'translate3d(' + x + 'px,0,0)';
-        o.dim.style.transform = t;
+        o.dim.forEach(function (d) { d.style.transform = t; });
         o.head.style.transform = t;
       });
     }

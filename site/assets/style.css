@@ -168,6 +168,9 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
 .gl b{position:absolute;left:3px;bottom:2px;z-index:2;font-size:0.75rem;line-height:1;font-weight:500;color:var(--mute);background:var(--bg);padding:2px 3px;border-radius:2px}
 .v100{top:var(--i)}.v75{top:calc(var(--i) + (100% - 2*var(--i))*.25)}.v50{top:50%}.v25{top:calc(var(--i) + (100% - 2*var(--i))*.75)}.v0{top:calc(100% - var(--i))}
 .art-yard .art-stage img{width:100%}
+/* film strip: one long strip on wide screens, the same five frames wrapped into two rows below 1100px */
+.art-stage .strip-m{display:none}
+.art.is-live .art-dim2{display:none}
 .strip .base{fill:#242224}
 .strip .edge{stroke:#3a3638;stroke-width:1;fill:none}
 .strip .perf{fill:var(--bg);stroke:#46403f;stroke-width:.8}
@@ -195,12 +198,17 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
   .credits .cr dd{font-size:clamp(1.25rem,1.5vw,1.5rem)}
 }
 @media (max-width:1099px){
+  .art-stage .strip-d{display:none}
+  .art-stage .strip-m{display:block;width:100%;max-width:560px;height:auto}
+  .art-strip .art-dim{top:0;bottom:auto;height:39.9%}
+  .art-strip .art-dim2{top:50.9%;bottom:auto;height:39.9%}
+  .art.is-live .art-dim2{display:block}
+  .strip-m .yr{font-size:1.625rem}
   :root{--label:8.5rem}
   .hero{grid-template-columns:minmax(0,1fr) minmax(0,460px);gap:28px}
   h1{font-size:clamp(2.5rem,5.6vw,3.75rem)}
   .grid-proj{grid-template-columns:minmax(0,1fr)}
   .scope{height:230px}
-  .art-stage .strip{height:170px;width:auto;max-width:none}
   .grid-edu{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .grid-edu #education-ga{grid-column:1/-1}
 }
@@ -215,10 +223,15 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
   .topbar nav{margin-left:-9px}
   .topbar nav a{padding:0 9px;font-size:0.9375rem}
   .zoom button{min-height:44px}
-  .actions .btn{flex:1 0 100%;justify-content:center;margin-bottom:2px}
+  .actions .btn{flex:1 0 100%;justify-content:center;margin-bottom:10px}
   .actions{gap:0 22px}
   .tl-label{font-size:0.875rem;padding-left:10px}
-  .card{padding:6% 7%}
+  /* cards fit the 16:10 picture area: smaller type and padding so the monitor has no blank strip under the caption */
+  .card{padding:14px 16px;border-top-width:6px}
+  .card-title{font-size:1.5rem}
+  .card-sub{margin-top:6px;font-size:1rem}
+  .card-dates{margin-top:2px;font-size:1rem}
+  .card-line{margin-top:10px;font-size:0.9375rem;line-height:1.4}
   .sec,.foot{grid-template-columns:minmax(0,1fr)}
   .sec-lab{border-right:0;border-bottom:1px solid var(--line);padding:9px 12px}
   .sec-lab h2{position:static}
@@ -227,7 +240,6 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
   .scopes{grid-template-columns:minmax(0,1fr);gap:10px}
   .scope{height:136px;--i:max(12%,1rem)}
   .art{margin-top:36px}
-  .art-stage .strip{height:132px;width:auto;max-width:none}
   .art-strip .art-stage{overflow:hidden}
   .cr{grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:16px}
   .cr dt{font-size:0.9375rem}
@@ -239,6 +251,13 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
   .links a{min-height:44px}
   .foot-lab{display:none}
   .foot p{padding:14px 12px 24px}
+}
+@media (max-width:419px){
+  .card{padding:12px 14px}
+  .card-title{font-size:1.25rem}
+  .card-sub{margin-top:4px;font-size:0.9375rem}
+  .card-dates{font-size:0.9375rem}
+  .card-line{margin-top:8px;font-size:0.875rem;line-height:1.35}
 }
 @media (max-width:559px){
   /* five nav links on one line from 360px up; the name is the page heading right below, so the brand link steps aside */

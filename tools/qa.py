@@ -274,6 +274,31 @@ def extra_checks(b):
         print('AXE not set: skipping axe-core (set AXE=/path/to/axe.min.js)')
 
 
+def art_checks(b):
+    # monitor: no blank panel under the caption of a project clip (image + caption fill the frame, small slack only)
+    for w, h in ((390, 844), (1440, 900)):
+        ctx, pg = fresh(b, w, h)
+        for cid in [c for c in pg.evaluate("[...document.querySelectorAll('.clip')].map(c=>c.dataset.id+':'+(c.dataset.img?1:0))") if c.endswith(':1')]:
+            cid = cid.split(':')[0]
+            pg.click(f'.clip[data-id={cid}]'); pg.wait_for_timeout(120)
+            sl = pg.evaluate("""()=>{const m=document.querySelector('.monitor').getBoundingClientRect(),c=document.getElementById('cap'),cs=getComputedStyle(c),
+              ln=document.getElementById('cap-line').getBoundingClientRect();return m.bottom-1-ln.bottom-parseFloat(cs.paddingBottom)}""")
+            check(sl <= 12, f'{w}: {cid} slack under caption {sl:.1f}px')
+        ctx.close()
+    # film strip: all five year labels inside the visible stage, at least 12px rendered
+    for w, h in ((320, 640), (390, 844), (620, 900), (820, 1180), (1000, 800), (1099, 800), (1100, 800), (1440, 900)):
+        ctx, pg = fresh(b, w, h)
+        r = pg.evaluate("""()=>{const st=document.querySelector('.art-strip .art-stage').getBoundingClientRect(),
+          sv=[...document.querySelectorAll('.art-strip svg')].filter(s=>getComputedStyle(s).display!=='none');
+          const ys=sv.length===1?[...sv[0].querySelectorAll('.yr')]:[];const vb=sv.length?sv[0].viewBox.baseVal.width:1,sc=sv.length?sv[0].getBoundingClientRect().width/vb:0;
+          return {svgs:sv.length,n:ys.length,in:ys.every(y=>{const q=y.getBoundingClientRect();return q.left>=st.left-0.5&&q.right<=st.right+0.5&&q.width>0}),
+            px:ys.length?parseFloat(getComputedStyle(ys[0]).fontSize)*sc:0,txt:ys.map(y=>y.textContent).join(),
+            num:ys.length?parseFloat(getComputedStyle(sv[0].querySelector('.num')).fontSize)*sc:0}}""")
+        check(r['svgs'] == 1 and r['n'] == 5 and r['in'] and r['txt'] == '2013,2014,2015,2016,2017', f'{w}: film strip year labels not all visible {r}')
+        if w < 1100: check(r['px'] >= 12 and r['num'] >= 12, f'{w}: film strip text under 12px {r}')
+        ctx.close()
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -424,10 +449,10 @@ def main():
             tr = pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration")
             check(tr == '0.25s', f'{tag}: playhead transition {tr}')
             # artwork
-            a = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)];return {leaders:q('.leader').length,years:q('.leader').map(e=>e.dataset.year).join(','),
+            a = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)],vis=e=>getComputedStyle(e.closest('svg')).display!=='none';return {leaders:q('.leader').filter(vis).length,years:q('.leader').filter(vis).map(e=>e.dataset.year).join(','),
               caps:q('.art-cap').map(e=>e.textContent.trim()),scopes:q('.scope').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
               cards:q('#projects .item').map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right]}),
-              labs:q('.art svg[role=img],.art .scopes[role=img],.art picture img').map(e=>e.getAttribute('aria-label')||e.getAttribute('alt')),
+              labs:q('.art svg[role=img],.art .scopes[role=img],.art picture img').filter(e=>getComputedStyle(e).display!=='none').map(e=>e.getAttribute('aria-label')||e.getAttribute('alt')),
               ids:q('.sec[data-track]').map(e=>e.id),h:document.documentElement.scrollHeight}}""")
             check(a['leaders'] == 5 and a['years'] == '2013,2014,2015,2016,2017', f'{tag}: leader frames {a["leaders"]} {a["years"]}')
             check(a['caps'] == ['Waveforms drawn from the pixels of the three screenshots above.', '100 containers. I track at least that many at any one time.', 'Film editing at Cal State Long Beach, 2013 to 2017.'], f'{tag}: captions {a["caps"]}')
@@ -458,11 +483,12 @@ def main():
                 check(3600 <= a['h'] <= 4600, f'{tag}: page height {a["h"]}')
             ctx.close()
         extra_checks(b)
+        art_checks(b)
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')
         check(pg.evaluate("getComputedStyle(document.documentElement).scrollBehavior") == 'auto', 'reduced motion: smooth scroll on')
-        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim')].every(e=>getComputedStyle(e).display==='none')"), 'reduced motion: playhead shown in art')
+        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim,.art-dim2')].every(e=>getComputedStyle(e).display==='none')"), 'reduced motion: playhead shown in art')
         ctx.close()
         # no JS
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, java_script_enabled=False); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(300)
@@ -470,7 +496,7 @@ def main():
         for s in ['Rankero', 'Finish-It', 'Synapse', 'UPS Supply Chain Solutions', 'General Assembly', 'Long Beach City College', 'California State University', 'jalmontenunez@icloud.com', 'Front end', 'Tools and practice', '100+ active shipping containers']:
             check(s in txt, f'no-JS: missing {s!r}')
         check(not pg.is_visible('.zoom') and not pg.is_visible('#playhead'), 'no-JS: zoom/playhead visible')
-        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim')].every(e=>getComputedStyle(e).display==='none')") and pg.evaluate("document.querySelectorAll('.leader').length") == 5, 'no-JS: art playhead shown or art missing')
+        check(pg.evaluate("[...document.querySelectorAll('.art-head,.art-dim,.art-dim2')].every(e=>getComputedStyle(e).display==='none')") and pg.evaluate("[...document.querySelectorAll('.leader')].filter(e=>getComputedStyle(e.closest('svg')).display!=='none').length") == 5, 'no-JS: art playhead shown or art missing')
         check(pg.is_visible('#mon-img') and 'Rankero' in pg.inner_text('#cap'), 'no-JS: default monitor')
         check(pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), 'no-JS: overflow')
         check(pg.evaluate("document.querySelectorAll('#projects .item').length") == 3 and pg.is_visible('#education-ga'), 'no-JS: items')
