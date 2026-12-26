@@ -1,0 +1,282 @@
+(function () {
+  'use strict';
+  document.documentElement.classList.add('js');
+
+  var DAY = 86400000;
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var ZOOMS = {
+    full: { start: Date.UTC(2013, 0, 1), end: Date.UTC(2027, 3, 1), minWidth: 1100 },
+    recent: { start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 2, 1), minWidth: 1000 }
+  };
+
+  function parse(s) {
+    if (s === 'now') { var n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()); }
+    var p = s.split('-');
+    return Date.UTC(+p[0], +p[1] - 1, +p[2]);
+  }
+
+  function init() {
+    var scroller = document.getElementById('tl-scroll');
+    var inner = document.getElementById('tl-inner');
+    var ruler = document.getElementById('tl-ruler');
+    var playhead = document.getElementById('playhead');
+    if (!scroller || !inner || !ruler || !playhead) return;
+
+    var clips = Array.prototype.slice.call(inner.querySelectorAll('.clip'));
+    clips.forEach(function (c) { c._s = parse(c.dataset.start); c._e = parse(c.dataset.end); });
+    var order = clips.slice().sort(function (a, b) { return a._s - b._s; });
+    var tracks = Array.prototype.slice.call(inner.querySelectorAll('.track'));
+    var zoomBtns = Array.prototype.slice.call(document.querySelectorAll('.zoom button'));
+
+    var img = document.getElementById('mon-img');
+    var card = document.getElementById('mon-card');
+    var monitor = document.getElementById('monitor');
+    var el = function (id) { return document.getElementById(id); };
+    var colors = { projects: 'var(--c-projects)', experience: 'var(--c-experience)', education: 'var(--c-education)' };
+
+    var zoomKey = 'full';
+    var selected = document.querySelector('.clip.is-selected') || clips[0];
+    var plotW = 0, labelW = 0;
+
+    function laneHeight() { return window.matchMedia('(max-width: 759px)').matches ? 46 : 40; }
+
+    function layout() {
+      var z = ZOOMS[zoomKey];
+      var avail = scroller.clientWidth;
+      var total = Math.max(avail, z.minWidth);
+      inner.style.width = total + 'px';
+      labelW = inner.querySelector('.tl-label').getBoundingClientRect().width;
+      plotW = total - labelW;
+      var span = z.end - z.start;
+      var px = function (t) { return (t - z.start) / span * plotW; };
+      var lh = laneHeight(), gap = 4, padY = 6;
+
+      // ruler and grid
+      ruler.textContent = '';
+      Array.prototype.forEach.call(inner.querySelectorAll('.gridline'), function (g) { g.remove(); });
+      var ticks = [];
+      if (zoomKey === 'full') {
+        for (var y = 2013; y <= 2026; y++) ticks.push({ t: Date.UTC(y, 0, 1), label: String(y) });
+      } else {
+        for (var m = 0; m < 12; m++) {
+          var d = new Date(Date.UTC(2025, 3 + m, 1));
+          if (d.getTime() >= z.end) break;
+          var lbl = MONTHS[d.getUTCMonth()];
+          if (m === 0 || d.getUTCMonth() === 0) lbl += ' ' + d.getUTCFullYear();
+          ticks.push({ t: d.getTime(), label: lbl });
+        }
+      }
+      ticks.forEach(function (tk) {
+        var x = px(tk.t);
+        var t = document.createElement('div');
+        t.className = 'tick';
+        t.style.left = x + 'px';
+        t.textContent = tk.label;
+        ruler.appendChild(t);
+      });
+      tracks.forEach(function (tr) {
+        var plot = tr.querySelector('.tl-plot');
+        ticks.forEach(function (tk) {
+          var g = document.createElement('div');
+          g.className = 'gridline';
+          g.style.left = px(tk.t) + 'px';
+          plot.insertBefore(g, plot.firstChild);
+        });
+      });
+
+      // clips
+      tracks.forEach(function (tr) {
+        var items = [];
+        Array.prototype.forEach.call(tr.querySelectorAll('.clip'), function (c) {
+          var visible = c._e > z.start && c._s < z.end;
+          c.hidden = !visible;
+          c.style.display = visible ? '' : 'none';
+          if (!visible) return;
+          var x1 = Math.max(0, px(c._s));
+          var x2 = Math.min(plotW, px(c._e));
+          c.style.width = 'auto';
+          var natural = Math.ceil(c.offsetWidth) + 2;
+          var w = Math.max(x2 - x1 - 2, natural);
+          if (x1 + w > plotW) w = Math.max(plotW - x1, natural);
+          c.classList.toggle('is-cut-l', px(c._s) < 0);
+          c._x = x1; c._w = w;
+          items.push(c);
+        });
+        items.sort(function (a, b) { return a._x - b._x; });
+        var lanes = [];
+        items.forEach(function (c) {
+          var lane = 0;
+          while (lanes[lane] !== undefined && lanes[lane] + 2 > c._x) lane++;
+          lanes[lane] = c._x + c._w;
+          c._lane = lane;
+          c.style.left = c._x + 'px';
+          c.style.width = c._w + 'px';
+          c.style.top = (padY + lane * (lh + gap)) + 'px';
+          c.style.height = lh + 'px';
+        });
+        var n = Math.max(lanes.length, 1);
+        tr.style.height = (n * (lh + gap) - gap + padY * 2) + 'px';
+      });
+      placePlayhead(false);
+      stickyText();
+      fitCap();
+    }
+
+    // Keep the monitor the same height for every clip: measure the caption of each clip in a
+    // hidden copy (so the live region is never touched) and reserve the tallest.
+    function captionFor(root, c) {
+      var d = c.dataset, isCard = !d.img;
+      root.querySelector('.js-title').textContent = d.title;
+      root.querySelector('.js-dates').textContent = d.dates;
+      root.querySelector('.js-line').textContent = d.line;
+      root.querySelector('.js-dates').classList.toggle('vh', isCard);
+      root.querySelector('.js-line').classList.toggle('vh', isCard);
+    }
+    function fitCap() {
+      var cap = el('cap'), probe = cap.cloneNode(true);
+      Array.prototype.forEach.call(probe.querySelectorAll('[id]'), function (n) { n.removeAttribute('id'); });
+      ['id', 'aria-live', 'aria-atomic'].forEach(function (a) { probe.removeAttribute(a); });
+      probe.setAttribute('aria-hidden', 'true');
+      probe.style.cssText = 'position:absolute;left:0;right:0;top:0;visibility:hidden;pointer-events:none;min-height:0';
+      cap.parentNode.appendChild(probe);
+      var max = 0;
+      var wasCard = monitor.classList.contains('is-card');
+      monitor.classList.remove('is-card');
+      probe.style.width = cap.getBoundingClientRect().width + 'px';
+      clips.forEach(function (c) {
+        captionFor(probe, c);
+        max = Math.max(max, Math.ceil(probe.getBoundingClientRect().height));
+      });
+      cap.parentNode.removeChild(probe);
+      monitor.style.setProperty('--cap-min', max + 'px');
+      // fixed total height: 16:10 image area plus the tallest caption, so card clips fill the same box
+      monitor.style.height = '';
+      monitor.style.height = Math.round(((monitor.clientWidth * 10) / 16 + max + 2) * 100) / 100 + 'px';
+      monitor.classList.toggle('is-card', wasCard);
+    }
+
+    function placePlayhead() {
+      if (!selected || selected.style.display === 'none') return;
+      playhead.style.transform = 'translateX(' + (labelW + selected._x) + 'px)';
+    }
+
+    function reveal() {
+      var left = labelW + selected._x;
+      var right = left + selected._w;
+      var vis0 = scroller.scrollLeft + labelW, vis1 = scroller.scrollLeft + scroller.clientWidth;
+      if (left < vis0) scroller.scrollLeft = Math.max(0, left - labelW - 12);
+      else if (right > vis1) scroller.scrollLeft = right - scroller.clientWidth + 12;
+      stickyText();
+    }
+
+    function updateMonitor(c) {
+      var d = c.dataset;
+      captionFor(el('cap'), c);
+      el('cap-link').setAttribute('href', d.href);
+      if (d.img) {
+        img.setAttribute('srcset', 'assets/img/' + d.img + '-800.webp 800w, assets/img/' + d.img + '-1600.webp 1600w');
+        img.setAttribute('src', 'assets/img/' + d.img + '-800.webp');
+        img.setAttribute('alt', d.alt || d.title);
+        img.hidden = false;
+        card.hidden = true;
+        monitor.classList.remove('is-card');
+      } else {
+        el('card-title').textContent = d.title;
+        el('card-sub').textContent = d.sub || '';
+        el('card-dates').textContent = d.dates;
+        el('card-line').textContent = d.line;
+        card.style.setProperty('--card-color', colors[c.closest('.track').dataset.track]);
+        img.hidden = true;
+        card.hidden = false;
+        monitor.classList.add('is-card');
+      }
+    }
+
+    // the matching clip lower on the page carries the same selection ring
+    function markItem(c) {
+      Array.prototype.forEach.call(document.querySelectorAll('.item.is-selected'), function (i) { i.classList.remove('is-selected'); });
+      var t = c.dataset.href ? document.querySelector(c.dataset.href) : null;
+      if (t) t.classList.add('is-selected');
+    }
+
+    function select(c, opts) {
+      opts = opts || {};
+      if (c.style.display === 'none') return;
+      clips.forEach(function (x) { x.classList.remove('is-selected'); x.removeAttribute('aria-current'); });
+      c.classList.add('is-selected');
+      c.setAttribute('aria-current', 'true');
+      selected = c;
+      updateMonitor(c);
+      markItem(c);
+      placePlayhead();
+      reveal();
+      if (opts.focus) c.focus({ preventScroll: true });
+    }
+
+    function setZoom(key) {
+      zoomKey = key;
+      zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === key ? 'true' : 'false'); });
+      scroller.scrollLeft = 0;
+      layout();
+      if (selected.style.display === 'none') {
+        var vis = order.filter(function (c) { return c.style.display !== 'none'; });
+        var best = vis[0];
+        vis.forEach(function (c) { if (Math.abs(c._s - selected._s) < Math.abs(best._s - selected._s)) best = c; });
+        select(best);
+      } else {
+        placePlayhead();
+        reveal();
+      }
+    }
+
+    clips.forEach(function (c) {
+      c.addEventListener('click', function () { select(c); });
+    });
+    zoomBtns.forEach(function (b) { b.addEventListener('click', function () { setZoom(b.dataset.zoom); }); });
+
+    inner.addEventListener('keydown', function (e) {
+      var c = e.target.closest ? e.target.closest('.clip') : null;
+      if (!c) return;
+      var vis = order.filter(function (x) { return x.style.display !== 'none'; });
+      var i = vis.indexOf(c), n = null;
+      if (e.key === 'ArrowRight') n = vis[Math.min(i + 1, vis.length - 1)];
+      else if (e.key === 'ArrowLeft') n = vis[Math.max(i - 1, 0)];
+      else if (e.key === 'Home') n = vis[0];
+      else if (e.key === 'End') n = vis[vis.length - 1];
+      if (n) { e.preventDefault(); select(n, { focus: true }); }
+    });
+
+    function stickyText() {
+      var sl = scroller.scrollLeft;
+      clips.forEach(function (c) {
+        if (c.style.display === 'none') return;
+        var hidden = Math.max(0, Math.min(sl - c._x, c._w - 130));
+        c.style.paddingLeft = (hidden + (c.classList.contains('is-cut-l') ? 14 : 10)) + 'px';
+      });
+    }
+    var sraf = 0;
+    scroller.addEventListener('scroll', function () {
+      cancelAnimationFrame(sraf); sraf = requestAnimationFrame(stickyText);
+    });
+
+    var raf = 0, lastW = scroller.clientWidth;
+    window.addEventListener('resize', function () {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(function () {
+        lastW = scroller.clientWidth; layout();
+      });
+    });
+
+    var def = (document.documentElement.dataset.defaultZoom) || 'full';
+    zoomKey = def;
+    zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === zoomKey ? 'true' : 'false'); });
+    layout();
+    reveal();
+    markItem(selected);
+    updateMonitor(selected);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); reveal(); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
