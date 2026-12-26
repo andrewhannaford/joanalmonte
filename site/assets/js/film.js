@@ -632,7 +632,7 @@ FilmView.prototype.resize = function () {
 FilmView.prototype.warm = function () {
   let self = this;
   Object.keys(this.v).forEach(function (k) {
-    let v = self.v[k]; if (v.preload !== 'auto') { v.preload = 'auto'; v.load(); }
+    let v = self.v[k]; if (v.preload !== 'auto') v.preload = 'auto';   // no load(): that would restart the fetch the preload change already starts
     if (!self.p[k] && self.pu[k]) { let im = new Image(); im.onload = function () { if (self.onNeed) self.onNeed(); }; im.src = self.pu[k]; self.p[k] = im; }
   });
 };

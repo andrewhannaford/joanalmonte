@@ -1102,6 +1102,100 @@ def loop3_checks(b):
     ctx.close()
 
 
+# ---- loop 4: playhead on its clip, phone card spacing, track-sheet heads, footage on first play ----
+HEAD_JS = """()=>{const p=document.getElementById('playhead'),s=document.querySelector('.clip.is-selected'),a=p.getBoundingClientRect(),x=a.left+1;
+  let d;   // on phones with the whole career in view the three projects are one grouped clip: the head stands inside it
+  if(s.style.display==='none'){const g=document.querySelector('.clip-group').getBoundingClientRect();d=x<g.left-1?g.left-x:x>g.right+1?x-g.right:0}
+  else d=Math.abs(x-s.getBoundingClientRect().left);
+  return {d,anim:p.getAnimations().length,id:s.dataset.id}}"""
+LINKS_JS = """()=>[...document.querySelectorAll('#projects .item')].map(it=>{const l=it.querySelector('.links'),k=[...l.children].filter(x=>x.getBoundingClientRect().width>0),
+  r=k.map(x=>x.getBoundingClientRect()),t=l.previousElementSibling.getBoundingClientRect(),c=it.getBoundingClientRect();
+  return {id:it.id,above:r[0].top-t.bottom,below:c.bottom-Math.max(...r.map(q=>q.bottom)),tops:r.map(q=>Math.round(q.top)),hs:r.map(q=>q.height),right:Math.max(...r.map(q=>q.right)),cardR:c.right}})"""
+PAD_JS = """()=>['experience-ups','education-csulb','education-lbcc','education-ga'].map(id=>{const t=document.querySelector('#'+id+' .item-text'),a=t.firstElementChild.getBoundingClientRect(),z=t.lastElementChild.getBoundingClientRect(),b=t.getBoundingClientRect();
+  return {id,top:a.top-b.top,bottom:b.bottom-z.bottom}})"""
+SHEET_JS = """()=>{const R=n=>{const r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect()};
+  return [...document.querySelectorAll('.sheet')].map(t=>{const hs=[...t.querySelectorAll('.col-h .hs')].map(R);
+   const gaps=hs.slice(0,-1).map((r,k)=>hs[k+1].left-r.right),prev=t.previousElementSibling,gr=R(t.querySelector('tbody .grp th'));
+   return {gaps,above:prev?hs[0].top-R(prev.querySelector('tbody:last-of-type tr:last-child th')).bottom:null,below:gr.top-hs[0].bottom}})}"""
+
+
+def loop4_checks(b):
+    # 1. the playhead stands exactly on the selected clip after resize, look change, scroll, zoom, font load; no transition
+    for (w, h) in [(1440, 900), (390, 844)]:
+        tag = f'loop4 {w}x{h}'
+        ctx, pg = fresh(b, w, h)
+        def aligned(what, wait=60):
+            pg.wait_for_timeout(wait); r = pg.evaluate(HEAD_JS)
+            check(r['d'] < 0.6 and r['anim'] == 0, f'{tag}: playhead off its clip after {what} {r}')
+        aligned('load')
+        pg.get_by_role('button', name='Color').click(); pg.wait_for_timeout(300)
+        pg.get_by_role('radio').nth(1).evaluate('e=>e.click()'); pg.wait_for_timeout(400); pg.keyboard.press('Escape')
+        aligned('look change')
+        H = pg.evaluate('document.documentElement.scrollHeight')
+        for y in range(0, H, 600): pg.evaluate(f'window.scrollTo(0,{y})'); pg.wait_for_timeout(40)
+        pg.evaluate('window.scrollTo(0,0)'); aligned('scrolling the page')
+        pg.screenshot(path='/tmp/_qa_full.png', full_page=True); aligned('a full-page capture', 0)   # resizes the viewport to 1px and back
+        pg.set_viewport_size({'width': w - 120, 'height': h}); pg.set_viewport_size({'width': w, 'height': h}); aligned('resizes', 0)
+        pg.evaluate("window.dispatchEvent(new Event('resize'))"); aligned('a resize event', 0)
+        pg.evaluate("document.fonts.ready.then(()=>window.dispatchEvent(new Event('resize')))"); aligned('font load', 0)
+        for z in ('recent', 'full', 'recent'):
+            pg.locator(f'.zoom button[data-zoom={z}]').click(); pg.wait_for_timeout(900); aligned(f'zoom {z}')
+        pg.locator('.clip[data-id=synapse]').click(); pg.wait_for_timeout(500)
+        r = pg.evaluate(HEAD_JS); check(r['d'] < 0.6 and r['id'] == 'synapse', f'{tag}: playhead off after picking a clip {r}')
+        pg.set_viewport_size({'width': w - 60, 'height': h}); aligned('resize after a pick', 0)
+        ctx.close()
+    # 2. phone cards: 14px above and 16px below the actions; Rankero's three actions on one line; 1440 button clear of Tech
+    for w in (390, 360):
+        ctx, pg = fresh(b, w, 844)
+        L = pg.evaluate(LINKS_JS)
+        for r in L:
+            check(r['above'] >= 13.5 and r['below'] >= 15.5, f'{w}: {r["id"]} card actions spacing {r["above"]:.1f}/{r["below"]:.1f}')
+            check(min(r['hs']) >= 43.5, f'{w}: {r["id"]} action target under 44px {r["hs"]}')
+            check(r['right'] <= r['cardR'] + 0.5, f'{w}: {r["id"]} action overflows the card')
+        if w == 390:
+            rk = [r for r in L if r['id'] == 'rankero'][0]
+            check(len(set(rk['tops'])) == 1, f'390: Rankero actions not on one line {rk["tops"]}')
+        for r in pg.evaluate(PAD_JS):
+            check(abs(r['top'] - r['bottom']) <= 1.5, f'{w}: {r["id"]} body padding top {r["top"]:.1f} != bottom {r["bottom"]:.1f}')
+        # 3. track sheet heads: at least 6px between names, even gap above and below the second header
+        for i, s_ in enumerate(pg.evaluate(SHEET_JS)):
+            check(min(s_['gaps']) >= 6, f'{w}: sheet {i} column heads {[round(g,1) for g in s_["gaps"]]} closer than 6px')
+            if s_['above'] is not None:
+                check(abs(s_['above'] - s_['below']) <= 3, f'{w}: sheet {i} header gap above {s_["above"]:.1f} vs below {s_["below"]:.1f}')
+        ctx.close()
+    ctx, pg = fresh(b, 1440, 900)
+    rk = [r for r in pg.evaluate(LINKS_JS) if r['id'] == 'rankero'][0]
+    check(rk['above'] >= 14, f'1440: Rankero button {rk["above"]:.1f}px under the Tech line')
+    ctx.close()
+    # 4. footage: a normal Play on a fresh load asks for each video once, nothing aborts, and each project shows footage or poster
+    for (w, h, kbps) in [(1440, 900, 0), (390, 844, 0), (1440, 900, 60)]:
+        tag = f'footage {w}x{h}' + (f' cold {kbps}KB/s' if kbps else '')
+        ctx = b.new_context(viewport={'width': w, 'height': h}); pg = ctx.new_page()
+        if kbps:
+            cdp = ctx.new_cdp_session(pg); cdp.send('Network.enable')
+            cdp.send('Network.emulateNetworkConditions', {'offline': False, 'latency': 80, 'downloadThroughput': kbps * 1024, 'uploadThroughput': -1})
+        reqs, failed = [], []
+        pg.on('request', lambda r: reqs.append(r.url) if re.search(r'\.(webm|mp4)$', r.url) else None)
+        pg.on('requestfailed', lambda r: failed.append(r.url) if re.search(r'\.(webm|mp4)', r.url) else None)
+        pg.goto(BASE, wait_until='load'); pg.click('#mon-play')
+        segs = [x for x in pg.evaluate('window.__tl.segs()') if x['id'] in ('finish-it', 'rankero', 'synapse')]
+        t0 = time.time()
+        for sg in segs:
+            mid = (sg['t0'] + sg['t1']) / 2
+            while pg.evaluate('window.__tl.get().t') < mid and time.time() - t0 < 60: pg.wait_for_timeout(80)
+            m = pg.evaluate('window.__tl.panes()')['m']
+            png = pg.locator('#film').screenshot(); pg.wait_for_timeout(0)
+            from PIL import Image, ImageStat; import io
+            im = Image.open(io.BytesIO(png)).convert('L'); sc = im.size[0] / pg.evaluate("document.getElementById('film').clientWidth")
+            sd = ImageStat.Stat(im.crop(tuple(int(v * sc) for v in (m['x'] + 4, m['y'] + 4, m['x'] + m['w'] - 4, m['y'] + m['h'] - 4)))).stddev[0]
+            check(sd > 8, f'{tag}: {sg["id"]} pane looks blank (stddev {sd:.1f})')
+        check(pg.evaluate('window.__tl.get().mode') == 'film', f'{tag}: film stopped early')
+        dup = sorted({u for u in reqs if reqs.count(u) > 1})
+        check(not dup, f'{tag}: video requested more than once (load() restart) {dup}')
+        check(not failed, f'{tag}: aborted or failed video requests {failed}')
+        ctx.close()
+
+
 def main():
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -1125,8 +1219,8 @@ def main():
         b = p.chromium.launch(executable_path=CHROME)
         if os.environ.get('QA_ONLY') == 'phone':
             phone_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
-        if os.environ.get('QA_ONLY') in ('story', 'grade', 'razor', 'loop3'):
-            {'story': story_checks, 'grade': grade_checks, 'razor': razor_checks, 'loop3': loop3_checks}[os.environ['QA_ONLY']](b); print(f'{passes} checks passed, {len(fails)} failed')
+        if os.environ.get('QA_ONLY') in ('story', 'grade', 'razor', 'loop3', 'loop4'):
+            {'story': story_checks, 'grade': grade_checks, 'razor': razor_checks, 'loop3': loop3_checks, 'loop4': loop4_checks}[os.environ['QA_ONLY']](b); print(f'{passes} checks passed, {len(fails)} failed')
             for f in fails: print(' -', f)
             return 1 if fails else 0
         if os.environ.get('QA_ONLY') == 'film':
@@ -1309,6 +1403,7 @@ def main():
         grade_checks(b)
         razor_checks(b)
         loop3_checks(b)
+        loop4_checks(b)
         # reduced motion
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE)
         check(pg.evaluate("getComputedStyle(document.getElementById('playhead')).transitionDuration") == '0s', 'reduced motion: playhead still animates')

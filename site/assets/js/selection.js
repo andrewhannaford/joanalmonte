@@ -38,7 +38,7 @@ export function initSelection(app) {
     app.headDate = c._s;
     app.mon.update(c, !!o.user);
     markItem(c);
-    app.tl.placePlayhead();
+    app.tl.placePlayhead(!!o.user);
     app.readout.settle();
     app.pl.syncUI();
     if (o.focus) c.focus({ preventScroll: true });

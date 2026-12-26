@@ -230,9 +230,14 @@ export function initTimeline(app) {
     if (s && s.style.display !== 'none') return s._x;
     return clamp((app.headDate - view.start) / view.span * plotW, 0, plotW);
   }
-  function placePlayhead() {
+  // The playhead glides only when the visitor picks a clip (glide = true). Every other placement (resize, layout,
+  // zoom, font load) is exact and immediate: any running glide is cancelled, so it never shows a stale position.
+  function placePlayhead(glide) {
     const x = headX();
-    if (x !== null) playhead.style.transform = `translate3d(${labelW + x}px,0,0)`;
+    if (x === null) return;
+    playhead.classList.toggle('is-glide', !!glide && !motionMQ.matches);
+    if (!glide) playhead.getAnimations().forEach((a) => a.cancel());
+    playhead.style.transform = `translate3d(${labelW + x}px,0,0)`;
   }
 
   // the zoom buttons are the visitor's choice: it wins over the film until the next play
