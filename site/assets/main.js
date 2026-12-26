@@ -5,8 +5,8 @@
   var DAY = 86400000;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var ZOOMS = {
-    full: { start: Date.UTC(2013, 0, 1), end: Date.UTC(2027, 3, 1), minWidth: 1100 },
-    recent: { start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 2, 1), minWidth: 1000 }
+    full: { start: Date.UTC(2013, 0, 1), end: Date.UTC(2027, 3, 1), minWidth: 1100, phone: 1100 },
+    recent: { start: Date.UTC(2025, 3, 1), end: Date.UTC(2026, 2, 1), minWidth: 1000, phone: 820 }
   };
 
   function parse(s) {
@@ -18,6 +18,9 @@
   function init() {
     var scroller = document.getElementById('tl-scroll');
     var inner = document.getElementById('tl-inner');
+    var tlFrame = document.getElementById('tl-frame');
+    var phoneMQ = window.matchMedia('(max-width: 759px)');
+    var motionMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
     var ruler = document.getElementById('tl-ruler');
     var playhead = document.getElementById('playhead');
     if (!scroller || !inner || !ruler || !playhead) return;
@@ -43,19 +46,19 @@
       r.selectNodeContents(n);
       return r.getBoundingClientRect().width;
     }
-    function laneHeight() { return window.matchMedia('(max-width: 759px)').matches ? 46 : 40; }
+    function laneHeight() { return phoneMQ.matches ? 44 : 40; }
 
     function layout() {
       var z = ZOOMS[zoomKey];
       var avail = scroller.clientWidth;
       var rs = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
-      var total = Math.max(avail, z.minWidth * Math.max(1, rs));
+      var total = Math.max(avail, (phoneMQ.matches ? z.phone : z.minWidth) * Math.max(1, rs));
       inner.style.width = total + 'px';
       labelW = inner.querySelector('.tl-label').getBoundingClientRect().width;
       plotW = total - labelW;
       var span = z.end - z.start;
       var px = function (t) { return (t - z.start) / span * plotW; };
-      var gap = 4, padY = 6;
+      var gap = phoneMQ.matches ? 2 : 4, padY = phoneMQ.matches ? 2 : 6;
 
       // ruler and grid
       ruler.textContent = '';
@@ -77,6 +80,7 @@
         var t = document.createElement('div');
         t.className = 'tick';
         t.style.left = x + 'px';
+        t._x = x;
         t.textContent = tk.label;
         ruler.appendChild(t);
       });
@@ -137,6 +141,7 @@
       placePlayhead(false);
       stickyText();
       fitCap();
+      edge();
     }
 
     // Keep the monitor the same height for every clip: measure the caption of each clip in a
@@ -160,6 +165,7 @@
       var max = 0, maxCard = 0;
       var wasCard = monitor.classList.contains('is-card');
       monitor.classList.remove('is-card');
+      monitor.style.height = '';
       probe.style.width = cap.getBoundingClientRect().width + 'px';
       clips.forEach(function (c) {
         captionFor(probe, c);
@@ -187,7 +193,7 @@
       });
       frame.removeChild(cp);
       // total = the taller of (16:10 picture + tallest project caption) and (tallest card + tallest card caption)
-      var total = Math.max((monitor.clientWidth * 10) / 16 + max, cardH + maxCard);
+      var total = Math.max(frame.getBoundingClientRect().height + max, cardH + maxCard);
       monitor.style.height = Math.round((total + 2) * 100) / 100 + 'px';
       monitor.classList.toggle('is-card', wasCard);
     }
@@ -202,8 +208,9 @@
       var right = left + selected._w;
       var vis0 = scroller.scrollLeft + labelW, vis1 = scroller.scrollLeft + scroller.clientWidth;
       if (left < vis0) scroller.scrollLeft = Math.max(0, left - labelW - 12);
-      else if (right > vis1) scroller.scrollLeft = right - scroller.clientWidth + 12;
+      else if (right > vis1) scroller.scrollLeft = phoneMQ.matches ? Math.max(0, left - labelW - 12) : right - scroller.clientWidth + 12;
       stickyText();
+      edge();
     }
 
     function updateMonitor(c) {
@@ -237,9 +244,28 @@
       if (t) t.classList.add('is-selected');
     }
 
+    // After a tap or key press, bring the monitor back under the sticky bar when it is (partly) out of view,
+    // but never at the cost of moving the chosen clip out of view.
+    function showMonitor(c, byKey) {
+      var bar = document.querySelector('.topbar');
+      var top = bar ? bar.getBoundingClientRect().bottom : 0;
+      var vh = window.innerHeight;
+      var m = monitor.getBoundingClientRect();
+      if (m.top >= top - 0.5 && m.bottom <= vh + 0.5) return;
+      var cr = c.getBoundingClientRect();
+      var delta = m.top - top - 6;
+      delta = Math.max(delta, cr.bottom + 4 - vh);
+      if (Math.abs(delta) < 2) return;
+      if (byKey && (cr.top - delta < top || cr.bottom - delta > vh)) return;
+      var y = Math.max(0, window.pageYOffset + delta);
+      if (motionMQ.matches) window.scrollTo(0, y);
+      else window.scrollTo({ top: y, left: 0, behavior: 'smooth' });
+    }
+
     function select(c, opts) {
       opts = opts || {};
       if (c.style.display === 'none') return;
+      if (opts.user) document.documentElement.classList.add('picked');
       clips.forEach(function (x) { x.classList.remove('is-selected'); x.setAttribute('aria-pressed', 'false'); });
       c.classList.add('is-selected');
       c.setAttribute('aria-pressed', 'true');
@@ -249,6 +275,7 @@
       placePlayhead();
       reveal();
       if (opts.focus) c.focus({ preventScroll: true });
+      if (opts.user) showMonitor(c, !!opts.focus);
     }
 
     function setZoom(key) {
@@ -268,7 +295,7 @@
     }
 
     clips.forEach(function (c) {
-      c.addEventListener('click', function () { select(c); });
+      c.addEventListener('click', function () { select(c, { user: true }); });
     });
     zoomBtns.forEach(function (b) { b.addEventListener('click', function () { setZoom(b.dataset.zoom); }); });
 
@@ -281,11 +308,21 @@
       else if (e.key === 'ArrowLeft') n = vis[Math.max(i - 1, 0)];
       else if (e.key === 'Home') n = vis[0];
       else if (e.key === 'End') n = vis[vis.length - 1];
-      if (n) { e.preventDefault(); select(n, { focus: true }); }
+      if (n) { e.preventDefault(); select(n, { focus: true, user: true }); }
     });
+
+    // a soft edge on the right while the timeline has more to scroll
+    function edge() {
+      if (!tlFrame) return;
+      tlFrame.classList.toggle('more', scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 2);
+    }
 
     function stickyText() {
       var sl = scroller.scrollLeft;
+      // ruler text that would sit partly under the sticky label column is hidden instead of cut
+      Array.prototype.forEach.call(ruler.children, function (t) {
+        t.classList.toggle('is-covered', labelW + t._x + 7 < sl + labelW + 2);
+      });
       clips.forEach(function (c) {
         if (c.style.display === 'none') return;
         var hidden = Math.max(0, Math.min(sl - c._x, c._w - c._nat));
@@ -294,7 +331,7 @@
     }
     var sraf = 0;
     scroller.addEventListener('scroll', function () {
-      cancelAnimationFrame(sraf); sraf = requestAnimationFrame(stickyText);
+      cancelAnimationFrame(sraf); sraf = requestAnimationFrame(function () { stickyText(); edge(); });
     });
 
     var raf = 0, lastW = scroller.clientWidth;
@@ -312,7 +349,7 @@
       }).observe(el('cap-link'));
     }
 
-    var def = (document.documentElement.dataset.defaultZoom) || 'full';
+    var def = (document.documentElement.dataset.defaultZoom) || (phoneMQ.matches ? 'recent' : 'full');
     zoomKey = def;
     zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === zoomKey ? 'true' : 'false'); });
     layout();

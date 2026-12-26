@@ -114,7 +114,7 @@ def body(w, h, name):
     o.append(f'<rect width="{w:.1f}" height="{h:.1f}" fill="url(#cor)"/>')
     o.append(f'<path d="M0 0H{w:.1f}V1.5H0ZM0 {h - 1.5:.1f}H{w:.1f}V{h:.1f}H0Z" fill="#000" fill-opacity="0.32"/>')
     o.append(f'<path d="M3.6 1.5v{h - 3:.1f}M{w - 3.6:.1f} 1.5v{h - 3:.1f}" stroke="#000" stroke-opacity="0.4" stroke-width="0.7"/>')
-    if w < 70:
+    if w < 3.5 * h:
         o.append(f'<path d="M{w * .27 - 2.5:.1f} {h - 3.6:.1f}h5M{w * .73 - 2.5:.1f} {h - 3.6:.1f}h5" stroke="#000" stroke-opacity="0.45" stroke-width="1"/>')
     else:
         o.append(f'<path d="M{w - 9:.1f} 2.6v{h - 5.2:.1f}M{w - 6.4:.1f} 2.6v{h - 5.2:.1f}" stroke="#000" stroke-opacity="0.4" stroke-width="0.7"/>')
@@ -127,7 +127,7 @@ def body(w, h, name):
 
 def ctr_svg(it, col, depth_f, spec):
     x, y, w, h, ri, lift = it
-    ref = '#b40' if w > 70 else '#b20'
+    ref = '#b40' if w > 3.5 * h else '#b20'
     return f'<use class="ctr{" lift" if lift else ""}" href="{ref}" x="{x:.1f}" y="{y:.1f}" color="{mix(col, depth_f)}"/>'
 
 
@@ -176,7 +176,7 @@ def crane(spec, top, ground, lift_top, lw):
 
 
 def render(spec, seed):
-    rows = build(spec, seed)
+    rows = spec['builder'](spec, seed) if 'builder' in spec else build(spec, seed)
     if rows is None:
         return None
     rnd = random.Random(seed + 7)
@@ -187,8 +187,14 @@ def render(spec, seed):
     # ground lines and hatching
     for ri, r in enumerate(spec['rows']):
         g = r['ground']
-        out.append(f'<path d="M0 {g + .5}H{W}" stroke="#4a4a4d" stroke-width="1"/>')
-        hx = ''.join(f'M{x} {g + 1}l-4 4' for x in range(6, W, 12))
+        # phone version: behind the crane the back rows' ground lines stop at the gantry lane
+        cut = spec['lane'] if (spec.get('gap_ground') and ri != spec['crane_row']) else None
+        if cut:
+            out.append(f'<path d="M0 {g + .5}H{cut[0]}M{cut[1]} {g + .5}H{W}" stroke="#4a4a4d" stroke-width="1"/>')
+            hx = ''.join(f'M{x} {g + 1}l-4 4' for x in range(6, W, 12) if x < cut[0] or x > cut[1] + 4)
+        else:
+            out.append(f'<path d="M0 {g + .5}H{W}" stroke="#4a4a4d" stroke-width="1"/>')
+            hx = ''.join(f'M{x} {g + 1}l-4 4' for x in range(6, W, 12))
         out.append(f'<path d="{hx}" stroke="#333336" stroke-width="0.8"/>')
     # draw back to front
     for ri in range(len(rows)):
@@ -198,7 +204,7 @@ def render(spec, seed):
                 out.append(ctr_svg(it, cols[i], f, spec))
     lift = items[-1]
     out.append(ctr_svg(lift, cols[len(items) - 1], spec['rows'][spec['crane_row']]['dim'], spec))
-    out.append(crane(spec, spec['crane_top'], spec['rows'][spec['crane_row']]['ground'], lift[1], lift[2]))
+    out.append(spec.get('crane_fn', crane)(spec, spec['crane_top'], spec['rows'][spec['crane_row']]['ground'], lift[1], lift[2]))
     out.append('</svg>')
     n = sum(1 for _ in items)
     assert n == 100, n
@@ -232,31 +238,128 @@ def medium():
     return spec
 
 
+def fill_side(rnd, width, w20, w40, p40, gap, slack):
+    """A random run of 20ft/40ft lengths that fills `width` to within `slack`; returns the lengths."""
+    best = None
+    for _ in range(400):
+        seq = []; used = 0
+        while True:
+            L = w40 if rnd.random() < p40 else w20
+            need = L + (gap if seq else 0)
+            if used + need > width:
+                L = w20; need = L + (gap if seq else 0)
+                if used + need > width: break
+            seq.append(L); used += need
+        left = width - used
+        if best is None or left < best[0]: best = (left, seq)
+        if left <= slack: break
+    return best[1]
+
+
+def build_narrow(spec, seed):
+    """Phone yard: every row has a left and a right run packed to the margins, and the gantry lane in the middle."""
+    rnd = random.Random(seed)
+    s = spec['s']; W = spec['W']; m = 6; gap = spec['gap']
+    w20, w40 = 20 * s, 40 * s
+    l0, l1 = spec['lane']
+    rows = []
+    for r in spec['rows']:
+        stacks = []
+        left = fill_side(rnd, l0 - m, w20, w40, spec['p40'], gap, 16)
+        x = m
+        for L in left:
+            stacks.append([x, L, 0, False]); x += L + gap
+        right = fill_side(rnd, (W - m) - l1, w20, w40, spec['p40'], gap, 16)
+        x = W - m
+        for L in reversed(right):
+            x -= L; stacks.append([x, L, 0, False]); x -= gap
+        stacks.sort(key=lambda t: t[0])
+        prev = r['max']
+        for st in stacks:
+            prev = max(r['min'], min(r['max'], prev + rnd.choice([-1, 0, 0, 0, 1, 1])))
+            if rnd.random() < 0.5: prev = r['max']
+            st[2] = prev
+        rows.append(stacks)
+    crow = spec['crane_row']
+    cx = (l0 + l1) / 2
+    lw = 40 * s if spec['lift40'] else w20
+    rows[crow].append([cx - lw / 2, lw, 2, True])
+    total = sum(st[2] for row in rows for st in row) + 1
+    guard = 0
+    while total != 100 and guard < 4000:
+        guard += 1
+        ri = rnd.randrange(len(rows)); st = rnd.choice(rows[ri])
+        if st[3]: continue
+        mn, mx = spec['rows'][ri]['min'], spec['rows'][ri]['max']
+        if total > 100 and st[2] > mn: st[2] -= 1; total -= 1
+        elif total < 100 and st[2] < mx: st[2] += 1; total += 1
+    return rows if total == 100 else None
+
+
+def crane_n(spec, top, ground, lift_top, lw):
+    """Gantry crane drawn at phone scale, straddling the lane (and the stack it is loading)."""
+    l0, l1 = spec['lane']
+    cx = (l0 + l1) / 2
+    half = lw / 2 + 7
+    a, b = cx - half, cx + half     # leg centres
+    k = '#bdbdb8'
+    o = ['<g fill="none" stroke="%s" stroke-width="1" stroke-linecap="square">' % k]
+    gt = top + 3; gb = top + 13
+    over = 16
+    o.append(f'<path d="M{a - over:.1f} {gt}H{b + over:.1f}M{a - over:.1f} {gb}H{b + over:.1f}"/>')
+    n = int((b - a + 2 * over) / 10)
+    pts = []
+    for i in range(n + 1):
+        px = a - over + i * (b - a + 2 * over) / n
+        pts.append(f'{px:.1f} {gt if i % 2 == 0 else gb}')
+    o.append('<path stroke-width="0.6" d="M' + 'L'.join(pts) + '"/>')
+    o.append(f'<path d="M{a - over:.1f} {gt}V{gb}M{b + over:.1f} {gt}V{gb}"/>')
+    fy = ground - 6
+    for lx in (a, b):
+        xt0, xt1 = lx - 3.5, lx + 3.5
+        xb0, xb1 = lx - 6, lx + 6
+        o.append(f'<path d="M{xt0:.1f} {gb}L{xb0:.1f} {fy}M{xt1:.1f} {gb}L{xb1:.1f} {fy}"/>')
+        m = int((fy - gb) / 15)
+        zz = []
+        for i in range(m + 1):
+            t = i / m
+            yy = gb + t * (fy - gb)
+            xx0 = xt0 + (xb0 - xt0) * t; xx1 = xt1 + (xb1 - xt1) * t
+            zz.append(f'{xx0 if i % 2 == 0 else xx1:.1f} {yy:.1f}')
+        o.append('<path stroke-width="0.6" d="M' + 'L'.join(zz) + '"/>')
+        o.append(f'<path d="M{lx - 9:.1f} {fy}H{lx + 9:.1f}V{ground - 2}H{lx - 9:.1f}Z"/>')
+        o.append(f'<circle cx="{lx - 5:.1f}" cy="{ground - 1}" r="1.2"/><circle cx="{lx + 5:.1f}" cy="{ground - 1}" r="1.2"/>')
+    # machinery cab under the girder, on the left leg
+    o.append(f'<path d="M{a + 6:.1f} {gb + 18}h10v8h-10z"/>')
+    tw = 22
+    o.append(f'<path d="M{cx - tw / 2:.1f} {gb}v7h{tw}v-7"/>')
+    sy = lift_top - 4
+    o.append(f'<path stroke-width="0.7" d="M{cx - tw / 2 + 3:.1f} {gb + 7}L{cx - lw / 2 + 3:.1f} {sy}M{cx + tw / 2 - 3:.1f} {gb + 7}L{cx + lw / 2 - 3:.1f} {sy}M{cx - 3:.1f} {gb + 7}V{sy}M{cx + 3:.1f} {gb + 7}V{sy}"/>')
+    o.append(f'<path d="M{cx - lw / 2:.1f} {sy}H{cx + lw / 2:.1f}V{lift_top:.1f}H{cx - lw / 2:.1f}Z"/>')
+    o.append('</g>')
+    return ''.join(o)
+
+
 def narrow():
-    s = 1.6
+    s = 1.5
     h1 = 8.5 * s
     gap = 8
-    maxes = [5, 5, 4, 4, 3]
-    dims = [0.58, 0.68, 0.78, 0.88, 1.0]
+    spec_rows = [(6, 4), (6, 4), (5, 3), (4, 2)]
+    dims = [0.58, 0.72, 0.86, 1.0]
     rows = []
-    y = 6.0
-    for m, d in zip(maxes, dims):
-        y += m * h1
-        rows.append(dict(ground=round(y, 1), max=m, w=[1] + [2] * (m - 2) + [3] if m > 2 else [1, 2], dim=d, blocked=[]))
+    y = 24.0
+    for mx, mn in spec_rows:
+        y += mx * h1
+        rows.append(dict(ground=round(y, 1), max=mx, min=mn, dim=dims[len(rows)]))
         y += gap
-    # crane zone: headroom above the last row; the last row keeps a lane
-    rows[-1]['blocked'] = [(112, 252)]
-    rows[-1]['max'] = 2
-    rows[-1]['w'] = [1, 2]
-    last = rows[-1]
-    last['ground'] = round(rows[-2]['ground'] + 112 + 2 * h1, 1)
-    H = last['ground'] + 8
-    return dict(W=358, H=round(H), s=s, p40=0.45, lift40=True, lift_gap=10, lane=(112, 252),
-                crane_row=len(rows) - 1, crane_top=round(rows[-2]['ground'] + 8, 1), rows=rows)
+    H = rows[-1]['ground'] + 8
+    cx = 179
+    return dict(W=358, H=round(H), s=s, p40=0.45, gap=2.5, lift40=True, lift_gap=9, lane=(cx - 46, cx + 46),
+                crane_row=len(rows) - 1, crane_top=3, rows=rows, builder=build_narrow, crane_fn=crane_n, gap_ground=True, seed=4)
 
 
 def write(name, spec):
-    for seed in range(1, 4000):
+    for seed in range(spec.get('seed', 1), 4000):
         r = render(spec, seed)
         if r:
             svg, rows = r

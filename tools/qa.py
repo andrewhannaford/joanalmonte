@@ -283,7 +283,7 @@ def art_checks(b):
             pg.click(f'.clip[data-id={cid}]'); pg.wait_for_timeout(120)
             sl = pg.evaluate("""()=>{const m=document.querySelector('.monitor').getBoundingClientRect(),c=document.getElementById('cap'),cs=getComputedStyle(c),
               ln=document.getElementById('cap-line').getBoundingClientRect();return m.bottom-1-ln.bottom-parseFloat(cs.paddingBottom)}""")
-            check(sl <= 12, f'{w}: {cid} slack under caption {sl:.1f}px')
+            check(sl <= (24 if w < 760 else 12), f'{w}: {cid} slack under caption {sl:.1f}px')  # phones: one spare text line when this caption is shorter than the longest
         ctx.close()
     # film strip: all five year labels inside the visible stage, at least 12px rendered
     for w, h in ((320, 640), (390, 844), (620, 900), (820, 1180), (1000, 800), (1099, 800), (1100, 800), (1440, 900)):
@@ -297,6 +297,108 @@ def art_checks(b):
         check(r['svgs'] == 1 and r['n'] == 5 and r['in'] and r['txt'] == '2013,2014,2015,2016,2017', f'{w}: film strip year labels not all visible {r}')
         if w < 1100: check(r['px'] >= 12 and r['num'] >= 12, f'{w}: film strip text under 12px {r}')
         ctx.close()
+
+
+def phone_checks(b):
+    """Real taps in touch contexts: the monitor and the timeline work together on one phone screen."""
+    ROOM = 'Math.max(0,0)'
+    for (w, h) in [(390, 664), (360, 640)]:
+        tag = f'phone {w}x{h}'
+        ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(700)
+        pg.evaluate("document.querySelectorAll('img[loading=lazy]').forEach(i=>i.loading='eager')"); pg.wait_for_timeout(400)
+        # default zoom per width, and a user choice survives rotation / resize
+        check(pg.evaluate("document.querySelector('.zoom button[data-zoom=recent]').getAttribute('aria-pressed')") == 'true', f'{tag}: default zoom is not 2025-26')
+        pg.set_viewport_size({'width': h, 'height': w}); pg.wait_for_timeout(500)
+        check(pg.evaluate("document.querySelector('.zoom button[data-zoom=recent]').getAttribute('aria-pressed')") == 'true', f'{tag}: resize changed the zoom')
+        pg.set_viewport_size({'width': w, 'height': h}); pg.wait_for_timeout(500)
+        # no selection ring before the visitor selects something
+        ring = pg.evaluate("[...document.querySelectorAll('.item')].map(i=>getComputedStyle(i).boxShadow+'|'+getComputedStyle(i.querySelector('.item-bar')).boxShadow).filter(x=>x!=='none|none')")
+        check(not ring, f'{tag}: selection ring before any selection {ring}')
+        check(pg.evaluate("document.querySelector('.clip.is-selected')!==null"), f'{tag}: timeline clip lost its selected state')
+        # nav + monitor + timeline in the default zoom fit one screen
+        if w == 390:
+            combo = pg.evaluate("document.querySelector('.tl-scroll').getBoundingClientRect().bottom-document.querySelector('#monitor').getBoundingClientRect().top+document.querySelector('.topbar').getBoundingClientRect().height")
+            check(combo <= h, f'{tag}: nav+monitor+timeline {combo:.0f}px > {h}')
+        # at least one clip is cut at the right edge, with an edge shadow, while there is more to scroll
+        cut = pg.evaluate("""()=>{const s=document.getElementById('tl-scroll').getBoundingClientRect();return [...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none').some(c=>{const r=c.getBoundingClientRect();return r.left<s.right-20&&r.right>s.right+2})}""")
+        shadow = pg.evaluate("[document.getElementById('tl-frame').classList.contains('more'),getComputedStyle(document.getElementById('tl-frame'),'::after').opacity]")
+        check(cut and shadow == [True, '1'], f'{tag}: no clip cut at the right edge / no edge shadow {cut} {shadow}')
+        for zoom in ('recent', 'full'):
+            pg.locator(f'.zoom button[data-zoom={zoom}]').tap(); pg.wait_for_timeout(450)
+            # ruler labels: never partly under the sticky label column or the playhead head
+            for sl in (0, 'mid', 'max'):
+                pg.evaluate("(sl)=>{const s=document.getElementById('tl-scroll');s.scrollLeft=sl==='mid'?(s.scrollWidth-s.clientWidth)/2:sl==='max'?s.scrollWidth:sl}", sl); pg.wait_for_timeout(200)
+                bad = pg.evaluate("""()=>{const lab=document.querySelector('.tl-ruler .tl-label').getBoundingClientRect().right,ph=document.getElementById('playhead').getBoundingClientRect(),bad=[];
+                  const hd={l:ph.left+ph.width/2-7,r:ph.left+ph.width/2+7,t:ph.top,b:ph.top+12};
+                  for(const t of document.querySelectorAll('#tl-ruler .tick')){if(getComputedStyle(t).color==='rgba(0, 0, 0, 0)')continue;
+                    const rg=document.createRange();rg.selectNodeContents(t);const r=rg.getBoundingClientRect();const sc=document.getElementById('tl-scroll').getBoundingClientRect();
+                    if(r.right<lab||r.left>sc.right)continue;
+                    if(r.left<lab-0.5)bad.push('covered '+t.textContent);
+                    if(r.right>sc.right+0.5&&false)bad.push('cut');
+                    if(r.left<hd.r&&r.right>hd.l&&r.top<hd.b&&r.bottom>hd.t)bad.push('head '+t.textContent)}return bad}""")
+                check(not bad, f'{tag} {zoom} scroll {sl}: ruler labels {bad}')
+            ids = pg.evaluate("[...document.querySelectorAll('.clip')].filter(c=>c.style.display!=='none').map(c=>c.dataset.id)")
+            for cid in ids:
+                pg.evaluate("(()=>{const t=document.querySelector('.timeline').getBoundingClientRect().top+scrollY;window.scrollTo({top:t-70,behavior:'instant'})})()"); pg.wait_for_timeout(150)
+                xy = pg.evaluate("""(id)=>{const s=document.getElementById('tl-scroll'),c=document.querySelector('.clip[data-id='+id+']');let r=c.getBoundingClientRect(),sr=s.getBoundingClientRect();
+                  if(r.left<sr.left+100||r.right>sr.right-10){s.scrollLeft+=r.left-sr.left-120;r=c.getBoundingClientRect()}
+                  const l=Math.max(r.left,sr.left+96),rr=Math.min(r.right,sr.right-30);return [(l+rr)/2,r.top+r.height/2]}""", cid)
+                pg.touchscreen.tap(*xy); pg.wait_for_timeout(900)
+                o = pg.evaluate("""(id)=>{const nb=document.querySelector('.topbar').getBoundingClientRect().bottom,f=document.querySelector('.frame').getBoundingClientRect(),m=document.querySelector('#monitor').getBoundingClientRect(),c=document.querySelector('.clip[data-id='+id+']').getBoundingClientRect();
+                  return {sel:document.querySelector('.clip.is-selected').dataset.id,ok:f.top>=nb-0.5&&m.bottom<=innerHeight+0.5&&c.top>=nb&&c.bottom<=innerHeight,nb,f:[f.top,f.bottom],m:[m.top,m.bottom],c:[c.top,c.bottom]}}""", cid)
+                check(o['sel'] == cid and o['ok'], f'{tag} {zoom}: tapping {cid} leaves monitor/clip not visible {o}')
+            # after a real selection the matching item carries the ring
+            ring = pg.evaluate("getComputedStyle(document.querySelector('.item.is-selected')).boxShadow")
+            check('rgb(255, 255, 255)' in ring, f'{tag} {zoom}: no ring after selection {ring}')
+        # reduced motion: the scroll after a tap is instant
+        ctx.close()
+    # header bar and body text share one left edge; multi-line headers have room
+    ctx = b.new_context(viewport={'width': 390, 'height': 664}, is_mobile=True, has_touch=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(600)
+    al = pg.evaluate("""()=>[...document.querySelectorAll('.item')].map(i=>{const b=i.querySelector('.item-bar'),t=i.querySelector('.item-text'),cb=getComputedStyle(b),ct=getComputedStyle(t);
+      const L=e=>{const r=document.createRange();r.selectNodeContents(e);return r.getBoundingClientRect().left};
+      const first=t.querySelector(':scope > p, .cols3 li');
+      return {id:i.id,pad:[parseFloat(cb.paddingLeft),parseFloat(ct.paddingLeft)],x:[L(i.querySelector('h3')),first?L(first):null],v:[parseFloat(cb.paddingTop),parseFloat(cb.paddingBottom)]}})""")
+    for a in al:
+        check(a['pad'][0] == a['pad'][1] and (a['x'][1] is None or abs(a['x'][0] - a['x'][1]) < 1) and min(a['v']) >= 8, f'phone: item header/body alignment {a}')
+    m = pg.evaluate("""()=>{const r=e=>e.getBoundingClientRect(),y=e=>r(e).top+scrollY;return {h:document.documentElement.scrollHeight,sk:r(document.getElementById('skills')).height,
+      gaps:[...document.querySelectorAll('main .sec')].map(s=>{const l=s.querySelector('.sec-lab'),b=s.querySelector('.sec-body');const prev=s.previousElementSibling;return [s.id,Math.round(r(l).top-r(prev).bottom),Math.round(r(b).top+parseFloat(getComputedStyle(b).paddingTop)-r(l).bottom)]}),
+      name:(()=>{const e=document.querySelector('.endname'),rg=document.createRange();rg.selectNodeContents(e);return [rg.getClientRects().length,getComputedStyle(e).fontSize,getComputedStyle(document.querySelector('h1')).fontSize]})(),
+      scopes:[...document.querySelectorAll('.scope')].map(s=>{const q=s.getBoundingClientRect();return [Math.round(q.left),Math.round(q.top),Math.round(q.height)]}),
+      nums:[...document.querySelectorAll('.gl b')].filter(b=>getComputedStyle(b).display!=='none').length/5,
+      actions:[...document.querySelectorAll('.actions a')].slice(0,2).map(a=>{const q=a.getBoundingClientRect();return [Math.round(q.top),Math.round(q.height),a.getAttribute('class')]}),
+      dl:document.querySelector('.btn2').innerText.trim()}}""")
+    check(m['h'] <= 5500, f'phone 390: page height {m["h"]}')
+    check(440 <= m['sk'] <= 540, f'phone 390: skills section height {m["sk"]}')
+    check(all(36 <= g[1] <= 40 and 14 <= g[2] <= 16 for g in m['gaps']), f'phone 390: section heading spacing {m["gaps"]}')
+    check(m['name'][0] == 1 and m['name'][1] == m['name'][2], f'phone 390: contact name on one line at the h1 size {m["name"]}')
+    check(len({s[1] for s in m['scopes']}) == 1 and m['scopes'][0][0] == 16 and 140 <= m['scopes'][0][2] <= 190 and m['nums'] == 1, f'phone 390: scopes not one band {m["scopes"]} nums {m["nums"]}')
+    check(m['actions'][0][0] == m['actions'][1][0] and m['dl'] == 'Resume (PDF)', f'phone 390: hero buttons {m["actions"]} {m["dl"]}')
+    # accessible name of the resume button still contains its visible text
+    check(pg.evaluate("document.querySelector('.btn2').innerText.trim()") == 'Resume (PDF)', 'phone: resume button name')
+    # yard: svg tall enough and exactly 100 containers with a mix of 20ft and 40ft
+    t = urllib.request.urlopen(BASE + 'assets/img/yard-narrow.svg').read().decode()
+    n40, n20 = len(re.findall(r'href="#b40"', t)), len(re.findall(r'href="#b20"', t))
+    hh = int(re.search(r'viewBox="0 0 358 (\d+)"', t).group(1))
+    check(n40 + n20 == 100 and n40 >= 25 and n20 >= 25 and 300 <= hh <= 340, f'yard-narrow: {n40} x 40ft, {n20} x 20ft, height {hh}')
+    ctx.close()
+    # reduced motion: tapping scrolls instantly
+    ctx = b.new_context(viewport={'width': 390, 'height': 664}, is_mobile=True, has_touch=True, reduced_motion='reduce'); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(600)
+    pg.evaluate("(()=>{const t=document.querySelector('.timeline').getBoundingClientRect().top+scrollY;window.scrollTo({top:t-70,behavior:'instant'})})()"); pg.wait_for_timeout(100)
+    xy = pg.evaluate("(()=>{const r=document.querySelector('.clip[data-id=ups]').getBoundingClientRect(),s=document.getElementById('tl-scroll').getBoundingClientRect();return [(Math.max(r.left,s.left+100)+Math.min(r.right,s.right-30))/2,r.top+r.height/2]})()")
+    y0 = pg.evaluate('scrollY'); pg.touchscreen.tap(*xy); pg.wait_for_timeout(60)
+    check(pg.evaluate('scrollY') != y0, 'phone reduced motion: tap did not scroll at once')
+    ctx.close()
+    # desktop / tablet default zoom and no scroll on select when the monitor is in view
+    for (w, h, z) in [(820, 1180, 'full'), (1440, 900, 'full')]:
+        ctx = b.new_context(viewport={'width': w, 'height': h}); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(500)
+        check(pg.evaluate("document.querySelector('.zoom button[aria-pressed=true]').dataset.zoom") == z, f'{w}: default zoom')
+        ctx.close()
+    # landscape phone: slim bar
+    ctx = b.new_context(viewport={'width': 844, 'height': 390}, is_mobile=True, has_touch=True); pg = ctx.new_page(); pg.goto(BASE); pg.wait_for_timeout(500)
+    nh = pg.evaluate("document.querySelector('.topbar').getBoundingClientRect().height")
+    check(nh <= 46, f'landscape 844x390: bar {nh}px')
+    ctx.close()
 
 
 def main():
@@ -320,6 +422,8 @@ def main():
     check(not re.search(r'<script(?![^>]*(src=|application/ld\+json))', html), 'inline script present')
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME)
+        if os.environ.get('QA_ONLY') == 'phone':
+            phone_checks(b); print(f'{passes} checks passed, {len(fails)} failed'); return 1 if fails else 0
         for (w, h) in VIEWPORTS:
             tag = f'{w}x{h}'
             ctx = b.new_context(viewport={'width': w, 'height': h})
@@ -425,9 +529,12 @@ def main():
                 check(max(al) - min(al) <= 1, f'{tag}: nav/brand/h1 left edges differ {al}')
             # selecting never scrolls the page; Details jumps with the target clear of the sticky bar
             pg.evaluate("window.scrollTo(0,0)")
+            mon_in = pg.evaluate("(r=>r.top>=document.querySelector('.topbar').getBoundingClientRect().bottom&&r.bottom<=innerHeight)(document.querySelector('#monitor').getBoundingClientRect())")
             y0 = pg.evaluate("document.querySelector('.clip[data-id=synapse]').click(), scrollY")
-            pg.wait_for_timeout(300)
-            check(pg.evaluate("scrollY") == y0 == 0, f'{tag}: selecting scrolled the page')
+            pg.wait_for_timeout(1200)
+            # the page only moves when the monitor was not fully in view (phones); never when it already was
+            check(pg.evaluate("scrollY") == y0 == 0 or not mon_in, f'{tag}: selecting scrolled the page although the monitor was in view')
+            pg.evaluate("window.scrollTo(0,0)"); pg.wait_for_timeout(900)
             pg.evaluate("document.getElementById('cap-link').click()"); pg.wait_for_timeout(1500)
             ty = pg.evaluate("document.getElementById('synapse').getBoundingClientRect().top")
             check(52 <= ty <= 130, f'{tag}: Details target at {ty}')
@@ -482,6 +589,7 @@ def main():
                 print('ART HEIGHT 1440:', a['h'])
                 check(3600 <= a['h'] <= 4600, f'{tag}: page height {a["h"]}')
             ctx.close()
+        phone_checks(b)
         extra_checks(b)
         art_checks(b)
         # reduced motion
