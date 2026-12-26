@@ -9,11 +9,14 @@ no style attributes, no text):
 
 Usage: python3 tools/yard.py
 """
-import os, random
+import os, random, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'site/assets/img')
-BG = (28, 28, 29)
+LIGHT = 'light' in sys.argv[1:]            # `python3 tools/yard.py light` writes the Daylight variants (yard-light.svg, yard-light-medium.svg, yard-light-narrow.svg)
+BG = (244, 238, 226) if LIGHT else (28, 28, 29)
+GROUND, HATCH, CRANE, CAP = ('#b8ab90', '#d6cab2', '#4a4437', '#3a352b') if LIGHT else ('#4a4a4d', '#333336', '#bdbdb8', '#1c1c1d')
+SUFFIX = '-light' if LIGHT else ''
 TAN = ['#c4a15b', '#b9964f', '#cdb078', '#a98a47', '#d3ba86', '#b08f56', '#c9a869', '#9f8348']
 TEAL = ['#5f93a3', '#4f8091', '#6c9fae']
 ROSE = ['#c48f95', '#b57e86', '#cf9fa4']
@@ -118,7 +121,7 @@ def body(w, h, name):
         o.append(f'<path d="M{w * .27 - 2.5:.1f} {h - 3.6:.1f}h5M{w * .73 - 2.5:.1f} {h - 3.6:.1f}h5" stroke="#000" stroke-opacity="0.45" stroke-width="1"/>')
     else:
         o.append(f'<path d="M{w - 9:.1f} 2.6v{h - 5.2:.1f}M{w - 6.4:.1f} 2.6v{h - 5.2:.1f}" stroke="#000" stroke-opacity="0.4" stroke-width="0.7"/>')
-    o.append(f'<path d="M0 0h3.4v2.6H0ZM{w - 3.4:.1f} 0h3.4v2.6h-3.4ZM0 {h - 2.6:.1f}h3.4v2.6H0ZM{w - 3.4:.1f} {h - 2.6:.1f}h3.4v2.6h-3.4Z" fill="#1c1c1d" fill-opacity="0.85"/>')
+    o.append(f'<path d="M0 0h3.4v2.6H0ZM{w - 3.4:.1f} 0h3.4v2.6h-3.4ZM0 {h - 2.6:.1f}h3.4v2.6H0ZM{w - 3.4:.1f} {h - 2.6:.1f}h3.4v2.6h-3.4Z" fill="{CAP}" fill-opacity="0.85"/>')
     o.append(f'<path d="M0 0.4H{w:.1f}" stroke="#fff" stroke-opacity="0.22" stroke-width="0.6"/>')
     o.append(f'<rect width="{w:.1f}" height="{h:.1f}" stroke="#141415" stroke-width="0.7"/>')
     o.append('</g>')
@@ -128,6 +131,7 @@ def body(w, h, name):
 def ctr_svg(it, col, depth_f, spec):
     x, y, w, h, ri, lift = it
     ref = '#b40' if w > 3.5 * h else '#b20'
+    if LIGHT: col = shade(col, 0.9)
     return f'<use class="ctr{" lift" if lift else ""}" href="{ref}" x="{x:.1f}" y="{y:.1f}" color="{mix(col, depth_f)}"/>'
 
 
@@ -135,7 +139,7 @@ def crane(spec, top, ground, lift_top, lw):
     l0, l1 = spec['lane']
     cx = (l0 + l1) / 2
     a, b = l0 + 6, l1 - 6          # leg centres
-    k = '#bdbdb8'
+    k = CRANE
     o = ['<g fill="none" stroke="%s" stroke-width="1" stroke-linecap="square">' % k]
     gt = top + 4; gb = top + 17     # girder top/bottom
     over = 24
@@ -190,12 +194,12 @@ def render(spec, seed):
         # phone version: behind the crane the back rows' ground lines stop at the gantry lane
         cut = spec['lane'] if (spec.get('gap_ground') and ri != spec['crane_row']) else None
         if cut:
-            out.append(f'<path d="M0 {g + .5}H{cut[0]}M{cut[1]} {g + .5}H{W}" stroke="#4a4a4d" stroke-width="1"/>')
+            out.append(f'<path d="M0 {g + .5}H{cut[0]}M{cut[1]} {g + .5}H{W}" stroke="{GROUND}" stroke-width="1"/>')
             hx = ''.join(f'M{x} {g + 1}l-4 4' for x in range(6, W, 12) if x < cut[0] or x > cut[1] + 4)
         else:
-            out.append(f'<path d="M0 {g + .5}H{W}" stroke="#4a4a4d" stroke-width="1"/>')
+            out.append(f'<path d="M0 {g + .5}H{W}" stroke="{GROUND}" stroke-width="1"/>')
             hx = ''.join(f'M{x} {g + 1}l-4 4' for x in range(6, W, 12))
-        out.append(f'<path d="{hx}" stroke="#333336" stroke-width="0.8"/>')
+        out.append(f'<path d="{hx}" stroke="{HATCH}" stroke-width="0.8"/>')
     # draw back to front
     for ri in range(len(rows)):
         f = spec['rows'][ri]['dim']
@@ -302,7 +306,7 @@ def crane_n(spec, top, ground, lift_top, lw):
     cx = (l0 + l1) / 2
     half = lw / 2 + 7
     a, b = cx - half, cx + half     # leg centres
-    k = '#bdbdb8'
+    k = CRANE
     o = ['<g fill="none" stroke="%s" stroke-width="1" stroke-linecap="square">' % k]
     gt = top + 3; gb = top + 13
     over = 16
@@ -363,7 +367,7 @@ def write(name, spec):
         r = render(spec, seed)
         if r:
             svg, rows = r
-            p = os.path.join(OUT, name)
+            p = os.path.join(OUT, name.replace('yard', 'yard' + SUFFIX, 1))
             open(p, 'w').write(svg)
             print(name, 'seed', seed, 'bytes', len(svg))
             return
