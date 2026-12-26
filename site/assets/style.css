@@ -244,6 +244,7 @@ html:not(.js) .sec:first-of-type{border-top:1px solid var(--line)}
 .v100{top:var(--i)}.v75{top:calc(var(--i) + (100% - 2*var(--i))*.25)}.v50{top:50%}.v25{top:calc(var(--i) + (100% - 2*var(--i))*.75)}.v0{top:calc(100% - var(--i))}
 .art-yard .art-stage img{width:100%}
 .art-stage picture{display:block}
+.graded .art-yard img,.graded .scope-img{filter:var(--shot)}
 .art-stage .y-l,[data-look="daylight"] .art-stage .y-d{display:none}
 [data-look="daylight"] .art-stage .y-l{display:block}
 [data-look="daylight"] .scope-img{filter:brightness(.42) saturate(1.9) contrast(1.35)}
@@ -331,6 +332,7 @@ html:not(.js) .color-btn,html:not(.js) .cpanel{display:none}
 @media (hover:hover){.rz-undo:hover{border-color:var(--ink)}}
 @media (hover:none){.rz-undo{min-height:34px}}
 .rz-undo[hidden]{display:none}
+@media (max-width:559px){.rz-undo{right:-8px;font-size:.6875rem;padding:0 6px;margin-top:2px}}
 @media (prefers-reduced-motion:reduce){.rz-t{transition:none}}
 @media print{.rz,.rz-undo,.color-btn,.cpanel{display:none!important}.razor.is-cut>h1,.razor.is-cut>.endname{color:#000}}
 

@@ -8,11 +8,11 @@
 
   // base palettes: bg panel line ink mute hi | projects experience education | playhead | screenshot filter
   var LOOKS = {
-    neutral:  { n: 'Neutral',       bg: '#1c1c1d', panel: '#262627', line: '#333335', ink: '#ececea', mute: '#adadab', hi: '#ffffff', p: '#6a9fb0', e: '#c4a15b', d: '#c48f95', red: '#e5372f', f: NO_FILTER },
-    tungsten: { n: 'Tungsten',      bg: '#17110c', panel: '#221810', line: '#3b2b1b', ink: '#f3e2c4', mute: '#c3ab84', hi: '#fff3d9', p: '#a7bba2', e: '#eaa93d', d: '#dd8b69', red: '#f2502b', f: [0.3, -4, 1.06, 0.97, 1.03] },
-    daynight: { n: 'Day for night', bg: '#10151c', panel: '#18202b', line: '#273241', ink: '#d1dbe9', mute: '#97a7bd', hi: '#eef3fb', p: '#6f9fd8', e: '#b3ab8c', d: '#aa97bc', red: '#e0584d', f: [0, 14, 0.7, 0.92, 1] },
-    bleach:   { n: 'Bleach bypass', bg: '#111111', panel: '#1b1b1b', line: '#3a3a3a', ink: '#f2f2f2', mute: '#b5b5b5', hi: '#ffffff', p: '#a6b2b9', e: '#dadad5', d: '#a39d9f', red: '#dc5a52', f: [0, 0, 0.3, 1, 1.28] },
-    daylight: { n: 'Daylight',      bg: '#f4eee2', panel: '#fbf7ee', line: '#d9cdb5', ink: '#211e19', mute: '#5d5547', hi: '#0f0d0a', p: '#8cbdcc', e: '#e7c375', d: '#e3aeb4', red: '#c8281f', f: NO_FILTER }
+    neutral:  { n: 'Neutral',       bg: '#1c1c1d', panel: '#262627', line: '#333335', ink: '#ececea', mute: '#adadab', hi: '#ffffff', p: '#6a9fb0', e: '#c4a15b', d: '#c48f95', red: '#e5372f', f: NO_FILTER, m: [1, 1, 1] },
+    tungsten: { n: 'Tungsten',      bg: '#17110c', panel: '#221810', line: '#3b2b1b', ink: '#f3e2c4', mute: '#c3ab84', hi: '#fff3d9', p: '#a7bba2', e: '#eaa93d', d: '#dd8b69', red: '#f2502b', f: [0.3, -4, 1.06, 0.97, 1.03], m: [1, 0.93, 0.78] },
+    daynight: { n: 'Day for night', bg: '#10151c', panel: '#18202b', line: '#273241', ink: '#d1dbe9', mute: '#97a7bd', hi: '#eef3fb', p: '#6f9fd8', e: '#b3ab8c', d: '#aa97bc', red: '#e0584d', f: [0, 14, 0.7, 0.92, 1], m: [0.8, 0.9, 1.06] },
+    bleach:   { n: 'Bleach bypass', bg: '#111111', panel: '#1b1b1b', line: '#3a3a3a', ink: '#f2f2f2', mute: '#b5b5b5', hi: '#ffffff', p: '#a6b2b9', e: '#dadad5', d: '#a39d9f', red: '#dc5a52', f: [0, 0, 0.3, 1, 1.28], m: [1, 1, 1] },
+    daylight: { n: 'Daylight',      bg: '#f4eee2', panel: '#fbf7ee', line: '#d9cdb5', ink: '#211e19', mute: '#5d5547', hi: '#0f0d0a', p: '#8cbdcc', e: '#e7c375', d: '#e3aeb4', red: '#c8281f', f: NO_FILTER, m: [1, 1, 1] }
   };
   var ORDER = ['neutral', 'tungsten', 'daynight', 'bleach', 'daylight'];
   var COLS = ['bg', 'panel', 'line', 'ink', 'mute', 'hi', 'p', 'e', 'd', 'red'];
@@ -58,7 +58,7 @@
     P.btn = push(light ? P.bg : rgb('#111111'), [P.ink, P.hi], 4.8);
     P.blk = light ? mix(P.bg, P.ink, 0.07) : mix(P.bg, [0, 0, 0], 0.72);
     [0.04, 0.16, 0.22, 0.31, 0.4, 0.5].forEach(function (f, i) { P['n' + i] = mix(P.bg, P.ink, f); });
-    P.f = L.f.slice();
+    P.f = L.f.slice(); P.m = L.m.slice();
     P.light = light ? 1 : 0;
     return P;
   }
@@ -115,7 +115,7 @@
   }
   function hexes() {
     var o = {}; ['bg', 'panel', 'line', 'ink', 'mute', 'hi', 'p', 'e', 'd', 'red', 'cink', 'blk', 'n0', 'n1', 'n2', 'n3', 'n4', 'n5'].forEach(function (k) { o[k] = hex(shown[k]); });
-    o.f = shown.f.slice(); o.light = shown.light; return o;
+    o.f = shown.f.slice(); o.m = shown.m.slice(); o.light = shown.light; return o;
   }
   // every text pair the page uses, for the QA: [name, ratio, minimum]
   function audit(st) {

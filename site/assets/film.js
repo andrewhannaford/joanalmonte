@@ -3,17 +3,22 @@
 (function () {
   'use strict';
   // the grade: colours come from assets/theme.js (Theme.pal), so every look re-colours the whole film
-  var BG, INK, MUTE, HI, TEAL, TAN, ROSE, RED, DARK, BLK, FILT = null, BGRGB = [28, 28, 29], PID = '';
-  var NEUTRAL = { bg: '#1c1c1d', ink: '#ececea', mute: '#adadab', hi: '#ffffff', p: '#6a9fb0', e: '#c4a15b', d: '#c48f95', red: '#e5372f', cink: '#141414', blk: '#080809', f: [0, 0, 1, 1, 1] };
+  var BG, INK, MUTE, HI, TEAL, TAN, ROSE, RED, DARK, BLK, FILT = null, TINT = [1, 1, 1], BGRGB = [28, 28, 29], PID = '';
+  var NEUTRAL = { bg: '#1c1c1d', ink: '#ececea', mute: '#adadab', hi: '#ffffff', p: '#6a9fb0', e: '#c4a15b', d: '#c48f95', red: '#e5372f', cink: '#141414', blk: '#080809', f: [0, 0, 1, 1, 1], m: [1, 1, 1] };
   function setPal(p) {
     BG = p.bg; INK = p.ink; MUTE = p.mute; HI = p.hi; TEAL = p.p; TAN = p.e; ROSE = p.d; RED = p.red; DARK = p.cink; BLK = p.blk;
-    FILT = p.f; BGRGB = rgbOf(p.bg);
-    var id = [p.bg, p.ink, p.p, p.e, p.d].join();
+    FILT = p.f; TINT = p.m || TINT; BGRGB = rgbOf(p.bg);
+    var id = [p.bg, p.ink, p.p, p.e, p.d, p.f.join(), (p.m || []).join()].join();
     if (id !== PID) { PID = id; SPR = {}; }
   }
   function rgbOf(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
   function hexOf(c) { return '#' + c.map(function (v) { return ('0' + Math.round(v).toString(16)).slice(-2); }).join(''); }
   function N(f) { var a = BGRGB, b = rgbOf(INK); return hexOf([lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)]); }   // a neutral between the page background and ink
+  // the look's grade applied to a fixed colour (the containers keep their own palette but follow the look)
+  function gr(h) {
+    var c = rgbOf(h), l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    return hexOf(c.map(function (v, i) { v = (l + (v - l) * FILT[2]) * TINT[i]; return clamp((v - 128) * FILT[4] * FILT[3] + 128 * FILT[3], 0, 255); }));
+  }
   function A(h, a) { var c = rgbOf(h); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
   function ACC(i) { return [ROSE, TEAL, TAN][i]; }
   var DW = 1000, DH = 625, TW = 0.3;
@@ -320,7 +325,7 @@
     if (SPR[key]) return SPR[key];
     var k = 3, cv = document.createElement('canvas'), w = it.w, h = it.h; cv.width = Math.ceil(w * k); cv.height = Math.ceil(h * k);
     var c = cv.getContext('2d'); c.scale(k, k);
-    c.fillStyle = mix(it.col, dim); c.fillRect(0, 0, w, h);
+    c.fillStyle = mix(gr(it.col), dim); c.fillRect(0, 0, w, h);
     c.strokeStyle = 'rgba(0,0,0,.2)'; c.lineWidth = 0.8; c.beginPath(); for (var x = 1; x < w; x += 3) { c.moveTo(x, 0); c.lineTo(x, h); } c.stroke();
     c.fillStyle = 'rgba(0,0,0,.32)'; c.fillRect(0, 0, w, 1.5); c.fillRect(0, h - 1.5, w, 1.5);
     c.strokeStyle = 'rgba(0,0,0,.4)'; c.lineWidth = 0.7; c.beginPath(); c.moveTo(3.6, 1.5); c.lineTo(3.6, h - 1.5); c.moveTo(w - 3.6, 1.5); c.lineTo(w - 3.6, h - 1.5);
