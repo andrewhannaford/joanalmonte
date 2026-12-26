@@ -38,8 +38,10 @@
     var colors = { projects: 'var(--c-projects)', experience: 'var(--c-experience)', education: 'var(--c-education)' };
 
     var zoomKey = 'full';
+    var F = window.Film, headDate = 0;
+    var st = { t: 0, playing: false, dir: 1, speed: 1, mode: 'still', ended: false, last: 0, raf: 0, touched: false, step: 0, timer: 0, drag: false, ann: {}, cap: null, fr: { n: 0, sum: 0, max: 0 } };
     var selected = document.querySelector('.clip.is-selected') || clips[0];
-    var plotW = 0, labelW = 0;
+    var plotW = 0, labelW = 0, view = { start: 0, span: 1 };
 
     function textW(n) {
       var r = document.createRange();
@@ -57,6 +59,7 @@
       labelW = inner.querySelector('.tl-label').getBoundingClientRect().width;
       plotW = total - labelW;
       var span = z.end - z.start;
+      view.start = z.start; view.span = span;
       var px = function (t) { return (t - z.start) / span * plotW; };
       var gap = phoneMQ.matches ? 2 : 4, padY = phoneMQ.matches ? 2 : 6;
 
@@ -198,9 +201,14 @@
       monitor.classList.toggle('is-card', wasCard);
     }
 
+    function headX() {
+      if (st.mode === 'film') return Math.max(0, Math.min(plotW, (headDate - view.start) / view.span * plotW));
+      return selected && selected.style.display !== 'none' ? selected._x : null;
+    }
     function placePlayhead() {
-      if (!selected || selected.style.display === 'none') return;
-      playhead.style.transform = 'translateX(' + (labelW + selected._x) + 'px)';
+      var x = headX();
+      if (x === null) return;
+      playhead.style.transform = 'translate3d(' + (labelW + x) + 'px,0,0)';
     }
 
     function reveal() {
@@ -213,11 +221,10 @@
       edge();
     }
 
-    function updateMonitor(c) {
+    function updateMonitor(c, footage) {
       var d = c.dataset;
-      captionFor(el('cap'), c);
-      el('cap-link').setAttribute('href', d.href);
-      el('cap-link-vh').textContent = ' about ' + d.title;
+      stopFootage();
+      setCaption(c);
       if (d.img) {
         img.setAttribute('srcset', 'assets/img/' + d.img + '-800.webp 800w, assets/img/' + d.img + '-1600.webp 1600w');
         img.setAttribute('src', 'assets/img/' + d.img + '-800.webp');
@@ -225,6 +232,7 @@
         img.hidden = false;
         card.hidden = true;
         monitor.classList.remove('is-card');
+        if (footage) showFootage(c);
       } else {
         el('card-title').textContent = d.title;
         el('card-sub').textContent = d.sub || '';
@@ -270,9 +278,15 @@
       c.classList.add('is-selected');
       c.setAttribute('aria-pressed', 'true');
       selected = c;
-      updateMonitor(c);
+      if (st.mode === 'film') exitFilm();
+      st.t = F ? F.dateToTime(c._s) : 0;
+      if (opts.user) st.touched = true;
+      headDate = c._s;
+      updateMonitor(c, !!opts.user);
       markItem(c);
       placePlayhead();
+      syncAria();
+      syncUI();
       reveal();
       if (opts.focus) c.focus({ preventScroll: true });
       if (opts.user) showMonitor(c, !!opts.focus);
@@ -283,7 +297,8 @@
       zoomBtns.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.zoom === key ? 'true' : 'false'); });
       scroller.scrollLeft = 0;
       layout();
-      if (selected.style.display === 'none') {
+      if (st.mode === 'film') { placePlayhead(); follow(0, true); }
+      else if (selected.style.display === 'none') {
         var vis = order.filter(function (c) { return c.style.display !== 'none'; });
         var best = vis[0];
         vis.forEach(function (c) { if (Math.abs(c._s - selected._s) < Math.abs(best._s - selected._s)) best = c; });
@@ -293,6 +308,300 @@
         reveal();
       }
     }
+
+    /* ---- the film: transport, scrubber and playback. Time is st.t (seconds of film); everything on screen is derived from it. ---- */
+    var FULLM = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var cv = el('film'), vids = {}, posters = {}, vfile = { 'finish-it': 'finishit', rankero: 'rankero', synapse: 'synapse' };
+    var tpPlay = el('tp-play'), tpLabel = el('tp-label'), tpDate = el('tl-date'), transport = el('transport'), scrub = el('scrubber');
+    var monPlay = el('mon-play'), monReplay = el('mon-replay'), vt = el('vid-toggle'), vtText = el('vid-toggle-t'), status = el('film-status'), capLive = el('cap-live');
+    var film = null, byId = {}, inView = true, lastDate = '', MAXM = 0, PRI = { projects: 0, education: 1, experience: 2 };
+    clips.forEach(function (c) { byId[c.dataset.id] = c; });
+    Object.keys(vfile).forEach(function (k) { vids[k] = el('vid-' + k); posters[k] = 'assets/video/' + vfile[k] + '-poster.webp'; });
+
+    function fullDate(ms) { var d = new Date(ms); return FULLM[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); }
+    function monthIndex(ms) { var d = new Date(ms); return (d.getUTCFullYear() - 2013) * 12 + d.getUTCMonth(); }
+    function names(ms) {
+      var a = clips.filter(function (c) { return c._s <= ms && ms <= c._e; }).sort(function (x, y) { return PRI[x.closest('.track').dataset.track] - PRI[y.closest('.track').dataset.track]; });
+      return a.length ? a.map(function (c) { return c.dataset.title; }).join(', ') : 'no activity';
+    }
+    function syncAria() {
+      scrub.setAttribute('aria-valuenow', String(monthIndex(headDate)));
+      scrub.setAttribute('aria-valuetext', fullDate(headDate) + ': ' + names(headDate));
+    }
+    function setCanvasLabel() {
+      if (!film) return;
+      var txt = 'Program monitor, playing the timeline';
+      if (!st.playing) {
+        txt = st.ended ? 'Program monitor, end of the timeline: Joan Almonte, Full-stack software engineer'
+          : 'Program monitor, paused at ' + fullDate(headDate) + ': ' + names(headDate);
+      }
+      cv.setAttribute('aria-label', txt);
+    }
+    function setCaption(c) {
+      var d = c.dataset;
+      captionFor(el('cap'), c);
+      el('cap-link').setAttribute('href', d.href);
+      el('cap-link-vh').textContent = ' about ' + d.title;
+    }
+    function syncUI() {
+      if (!film) return;
+      var inFilm = st.mode === 'film';
+      tpLabel.textContent = st.playing ? 'Pause' : (st.ended ? 'Replay' : 'Play');
+      transport.classList.toggle('is-playing', st.playing);
+      monPlay.hidden = inFilm || monitor.classList.contains('is-vid') || monitor.classList.contains('is-card');
+      monReplay.hidden = !(inFilm && st.ended && !st.playing);
+      var sp = !st.playing || (st.speed === 1 && st.dir === 1) ? '' : (st.dir < 0 ? 'Reverse ' : '') + st.speed + 'x';
+      if (el('tp-speed').textContent !== sp) el('tp-speed').textContent = sp;
+    }
+    function setActive(ms, on) {
+      var key = '';
+      clips.forEach(function (c) { c._on = on && c._s <= ms && ms <= c._e; if (c._on) key += c.dataset.id; });
+      if (key === st.act) return;
+      st.act = key;
+      clips.forEach(function (c) { c.classList.toggle('is-active', !!c._on); });
+    }
+    function frameUI() {
+      headDate = F.timeToDate(st.t);
+      placePlayhead();
+      var f = F.fmt(headDate);
+      if (f !== lastDate) { lastDate = f; tpDate.textContent = f; }
+      setActive(headDate, true);
+      var id = F.clipAt(st.t), c = id && byId[id];
+      if (c && c !== st.cap) { st.cap = c; setCaption(c); }
+      if (c && st.playing && !st.ann[id]) { st.ann[id] = 1; status.textContent = c.dataset.title + ', ' + c.dataset.dates; }
+    }
+    function render() {
+      if (!film || st.mode !== 'film') return;
+      var t0 = performance.now();
+      film.render(st.t, { playing: st.playing && !st.stepMode, dir: st.dir, speed: st.speed, still: motionMQ.matches });
+      var d = performance.now() - t0;
+      st.fr.n++; st.fr.sum += d; if (d > st.fr.max) st.fr.max = d;
+      frameUI();
+    }
+
+    function enterFilm() {
+      if (st.mode === 'film') return;
+      st.mode = 'film';
+      stopFootage();
+      clips.forEach(function (x) { x.classList.remove('is-selected'); x.setAttribute('aria-pressed', 'false'); });
+      Array.prototype.forEach.call(document.querySelectorAll('.item.is-selected'), function (i) { i.classList.remove('is-selected'); });
+      monitor.classList.add('is-film'); inner.classList.add('is-film'); playhead.classList.add('is-live');
+      film.resize(); film.warm();
+      syncUI();
+    }
+    function exitFilm() {
+      st.mode = 'still'; st.ended = false; st.act = ''; st.cap = null;
+      stopLoop();
+      monitor.classList.remove('is-film'); inner.classList.remove('is-film', 'is-playing'); playhead.classList.remove('is-live');
+      clips.forEach(function (c) { c.classList.remove('is-active'); });
+      if (film) film.pause();
+      lastDate = ''; tpDate.textContent = F.fmt(headDate);
+    }
+    function stopLoop() {
+      st.playing = false; st.speed = 1; st.dir = 1;
+      cancelAnimationFrame(st.raf); st.raf = 0; clearTimeout(st.timer);
+      if (film) film.pause();
+      capLive.setAttribute('aria-live', 'polite');
+      inner.classList.remove('is-playing');
+    }
+    function pause() {
+      if (!film) return;
+      var was = st.playing;
+      stopLoop();
+      if (st.mode === 'film') { if (was) render(); setCanvasLabel(); syncAria(); }
+      syncUI();
+    }
+    function ensureVisible(snap) {
+      var max = scroller.scrollWidth - scroller.clientWidth;
+      if (max <= 0) return;
+      var vw = scroller.clientWidth - labelW, rel = labelW + headX() - scroller.scrollLeft - labelW;
+      if (!snap && rel > vw * 0.12 && rel < vw * 0.7) return;
+      scroller.scrollLeft = Math.max(0, Math.min(max, labelW + headX() - labelW - vw * 0.3));
+    }
+    function follow(dt, snap) {
+      var max = scroller.scrollWidth - scroller.clientWidth;
+      if (max <= 0) return;
+      var vw = scroller.clientWidth - labelW, rel = headX() - scroller.scrollLeft;
+      if (!snap && rel > vw * 0.12 && rel < vw * 0.62) return;
+      var want = Math.max(0, Math.min(max, headX() - vw * 0.3));
+      scroller.scrollLeft = snap ? want : scroller.scrollLeft + (want - scroller.scrollLeft) * Math.min(1, dt * 5);
+    }
+    function loop(ts) {
+      st.raf = 0;
+      if (!st.playing) return;
+      var dt = Math.min(0.1, Math.max(0, (ts - st.last) / 1000));
+      st.last = ts;
+      st.t += st.dir * st.speed * dt;
+      if (st.t >= F.D) { st.t = F.D; finish(); return; }
+      if (st.dir < 0 && st.t <= 0) { st.t = 0; pause(); return; }
+      render();
+      follow(dt);
+      st.raf = requestAnimationFrame(loop);
+    }
+    function finish() {
+      stopLoop(); st.ended = true; render(); follow(0, true); syncUI(); setCanvasLabel(); syncAria();
+      status.textContent = 'End of the timeline. Replay is available.';
+    }
+    function stepPlay() {
+      if (!st.playing) return;
+      var s = F.STEPS[st.step];
+      st.t = s.t; render(); ensureVisible(true);
+      if (st.step >= F.STEPS.length - 1) { finish(); return; }
+      st.timer = setTimeout(function () { st.step++; stepPlay(); }, 2000);
+    }
+    function play(fromStart) {
+      if (!film) return;
+      var again = fromStart || st.ended || (st.mode === 'still' && !st.touched);
+      if (st.mode === 'film' && st.playing) return;
+      if (again) { st.t = 0; st.ann = {}; st.ended = false; st.touched = true; }
+      enterFilm();
+      if (zoomKey !== 'full' && F.timeToDate(st.t) < view.start) setZoom('full');
+      st.ended = false; st.playing = true; st.last = performance.now(); st.speed = st.speed || 1;
+      capLive.setAttribute('aria-live', 'off'); inner.classList.add('is-playing');
+      cv.setAttribute('aria-label', 'Program monitor, playing the timeline');
+      st.stepMode = motionMQ.matches;
+      if (st.stepMode) {
+        st.step = 0;
+        while (st.step < F.STEPS.length - 1 && F.STEPS[st.step].t < st.t - 0.01) st.step++;
+        stepPlay();
+      } else { render(); st.raf = requestAnimationFrame(loop); }
+      follow(0, true); syncUI();
+    }
+    function seek(t, keepFocusLive) {
+      if (!film) return;
+      enterFilm(); stopLoop();
+      st.touched = true; st.t = Math.max(0, Math.min(F.D, t)); st.ended = st.t >= F.D;
+      render(); ensureVisible(false); syncUI();
+      if (!keepFocusLive) { setCanvasLabel(); syncAria(); }
+    }
+    function toggle() { if (st.playing) pause(); else play(); }
+
+    function dateAt(x) {
+      var r = scrub.getBoundingClientRect(), f = Math.max(0, Math.min(1, (x - r.left) / r.width));
+      return view.start + f * view.span;
+    }
+    scrub.addEventListener('pointerdown', function (e) {
+      if (!film || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      scrub.focus({ preventScroll: true });
+      try { scrub.setPointerCapture(e.pointerId); } catch (x) { /* synthetic events */ }
+      st.drag = true; capLive.setAttribute('aria-live', 'off');
+      seek(F.dateToTime(dateAt(e.clientX)), true);
+    });
+    scrub.addEventListener('pointermove', function (e) { if (st.drag) seek(F.dateToTime(dateAt(e.clientX)), true); });
+    function drop() { if (!st.drag) return; st.drag = false; capLive.setAttribute('aria-live', 'polite'); setCanvasLabel(); syncAria(); }
+    scrub.addEventListener('pointerup', drop);
+    scrub.addEventListener('pointercancel', drop);
+    scrub.addEventListener('lostpointercapture', drop);
+    scrub.addEventListener('keydown', function (e) {
+      if (!film || e.ctrlKey || e.metaKey || e.altKey) return;
+      var k = e.key, cur = st.mode === 'film' ? st.t : F.dateToTime(headDate), m = 0, t = null;
+      if (k === 'ArrowRight' || k === 'ArrowUp') m = 1;
+      else if (k === 'ArrowLeft' || k === 'ArrowDown') m = -1;
+      else if (k === 'PageUp') m = 12;
+      else if (k === 'PageDown') m = -12;
+      else if (k === 'Home') t = 0;
+      else if (k === 'End') t = F.D;
+      else return;
+      e.preventDefault();
+      if (t === null) { var d = new Date(F.timeToDate(cur)); t = F.dateToTime(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + m, Math.min(d.getUTCDate(), 28))); if (m > 0 && t <= cur) t = Math.min(F.D, cur + 0.001); }
+      seek(t);
+    });
+    tpPlay.addEventListener('click', toggle);
+    monPlay.addEventListener('click', function () { play(true); tpPlay.focus({ preventScroll: true }); });
+    monReplay.addEventListener('click', function () { play(true); tpPlay.focus({ preventScroll: true }); });
+    [tpPlay, monPlay].forEach(function (b) {
+      ['pointerenter', 'focus', 'touchstart'].forEach(function (ev) { b.addEventListener(ev, function () { if (film) film.warm(); }, { passive: true }); });
+    });
+
+    // J K L: reverse, pause, play; repeated J or L doubles the speed up to 4x. Only while focus is inside the editor.
+    function jkl(e) {
+      if (!film || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      var tg = e.target;
+      if (tg && tg.closest && tg.closest('input,textarea,select,[contenteditable="true"]')) return;
+      var k = (e.key || '').toLowerCase();
+      if (k !== 'j' && k !== 'k' && k !== 'l') return;
+      e.preventDefault();
+      if (k === 'k') { pause(); return; }
+      if (motionMQ.matches) {
+        if (k === 'l') play();
+        else { st.step = Math.max(0, st.step - (st.playing ? 2 : 1)); pause(); enterFilm(); st.t = F.STEPS[st.step].t; render(); syncAria(); setCanvasLabel(); }
+        return;
+      }
+      var dir = k === 'l' ? 1 : -1;
+      if (st.playing && st.dir === dir) st.speed = Math.min(4, st.speed * 2);
+      else {
+        stopLoop(); st.dir = dir; st.speed = 1;
+        if (dir < 0 && st.mode !== 'film') st.t = F.dateToTime(headDate);
+        if (dir < 0 && st.t <= 0) { syncUI(); return; }
+        resume();
+      }
+      syncUI();
+    }
+    function resume() {
+      var d = st.dir, s = st.speed;
+      if (st.ended && d > 0) { play(true); return; }
+      st.ended = false; enterFilm();
+      if (d > 0 && !st.touched) st.t = 0;
+      st.touched = true; st.dir = d; st.speed = s; st.playing = true; st.last = performance.now(); st.stepMode = false;
+      capLive.setAttribute('aria-live', 'off'); inner.classList.add('is-playing');
+      cv.setAttribute('aria-label', 'Program monitor, playing the timeline');
+      render(); st.raf = requestAnimationFrame(loop);
+    }
+    monitor.addEventListener('keydown', jkl);
+    tlFrame.parentNode.addEventListener('keydown', jkl);
+
+    // footage of the selected project, played in the monitor
+    function syncVt() {
+      var v = vids[(selected && selected.dataset.id) || ''];
+      var on = v && !v.paused && !v.ended;
+      vt.classList.toggle('is-playing', !!on);
+      vtText.textContent = on ? 'Pause footage' : 'Play footage';
+    }
+    function stopFootage() {
+      monitor.classList.remove('is-vid');
+      Object.keys(vids).forEach(function (k) { vids[k].classList.remove('on'); if (!vids[k].paused) vids[k].pause(); });
+      vt.hidden = true;
+    }
+    function showFootage(c) {
+      var v = vids[c.dataset.id];
+      if (!v || !film) return;
+      monitor.classList.add('is-vid'); v.classList.add('on'); vt.hidden = false;
+      v.preload = 'auto';
+      if (!motionMQ.matches) { var p = v.play(); if (p && p.catch) p.catch(syncVt); }
+      syncVt(); syncUI();
+    }
+    Object.keys(vids).forEach(function (k) {
+      var v = vids[k];
+      ['play', 'pause'].forEach(function (e) { v.addEventListener(e, function () { if (monitor.classList.contains('is-vid')) syncVt(); }); });
+      var srcs = v.querySelectorAll('source');
+      if (srcs.length) srcs[srcs.length - 1].addEventListener('error', function () { if (monitor.classList.contains('is-vid')) { stopFootage(); syncUI(); } });
+    });
+    vt.addEventListener('click', function () {
+      var v = vids[selected.dataset.id];
+      if (!v) return;
+      if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () { }); } else v.pause();
+    });
+
+    if (F && cv && cv.getContext && 'IntersectionObserver' in window) {
+      film = F.create(cv, vids, posters);
+      film.onNeed = function () { if (st.mode === 'film' && !st.playing) render(); };
+      transport.hidden = false;
+      MAXM = monthIndex(F.NOW);
+      scrub.setAttribute('aria-valuemax', String(MAXM));
+      new IntersectionObserver(function (es) {
+        inView = es[es.length - 1].isIntersecting;
+        if (!inView) { pause(); stopFootagePlayback(); }
+      }, { rootMargin: '-60px 0px 0px 0px' }).observe(monitor);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) { pause(); stopFootagePlayback(); } });
+      new ResizeObserver(function () { if (film.resize() && st.mode === 'film') render(); }).observe(el('monitor').querySelector('.frame'));
+      motionMQ.addEventListener && motionMQ.addEventListener('change', function () { if (st.playing) { pause(); } });
+      window.__tl = {
+        seek: function (t) { seek(t); }, play: function () { play(); }, pause: pause, D: F.D,
+        get: function () { return { t: st.t, mode: st.mode, playing: st.playing, ended: st.ended, speed: st.speed, dir: st.dir, zoom: zoomKey, fr: st.fr }; }
+      };
+    }
+    function stopFootagePlayback() { Object.keys(vids).forEach(function (k) { if (!vids[k].paused) vids[k].pause(); }); syncVt(); }
 
     clips.forEach(function (c) {
       c.addEventListener('click', function () { select(c, { user: true }); });
@@ -356,7 +665,9 @@
     reveal();
     markItem(selected);
     updateMonitor(selected);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); reveal(); });
+    headDate = selected._s; st.t = F ? F.dateToTime(headDate) : 0;
+    syncAria(); syncUI();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); reveal(); render(); });
   }
 
   // The artwork bands: a copy of the timeline playhead travels across each band as it scrolls through the
